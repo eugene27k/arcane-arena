@@ -7,13 +7,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { SPELLS, createSpellState, effectiveStats, isChannelled, autoDrawable, autoHeft } from '../src/config/spellConfig.js';
+import { SPELLS, STRAND_WIDTH_PEAK, createSpellState, effectiveStats, isChannelled, autoDrawable, autoHeft } from '../src/config/spellConfig.js';
 import { ENEMIES } from '../src/config/enemyConfig.js';
 import { UPGRADES } from '../src/config/upgradeConfig.js';
 import { HelixBolt } from '../src/spells/helixBolt.js';
 import { SpellCaster } from '../src/spells/spellCaster.js';
 
 const GRUNT = ENEMIES.grunt;
+
+// A frame counter the stub enemies stamp onto every cut, so a test can tell
+// "two blades landed" from "two blades landed AT THE SAME INSTANT" — which is
+// the whole difference between a shear and a double shot.
+const FRAME = { n: 0 };
 
 // ---------------------------------------------------------------- pricing ---
 
@@ -26,41 +31,61 @@ test('the braid is thrown, not channelled — priced per cast like a fireball', 
   assert.equal(st.tickInterval, undefined);
 });
 
-test('the pair is the spell: two fangs, and the core is their sum', () => {
+test('the pair is the spell: two blades, and the core is their sum', () => {
   const st = effectiveStats('wyrmlance', createSpellState());
   assert.equal(st.strandCount, 2);
   assert.equal(st.coreDamage, st.damage * 2);
-  assert.ok(st.grazeDamage < st.damage, 'a brush is worth less than a single fang');
+  // The shear sweeps every radius out to its span, so the outer band is a real
+  // single-blade cut — exactly one blade, never more.
+  assert.equal(st.sweepDamage, st.damage);
+  assert.equal(st.coreDamage, st.sweepDamage * st.strandCount);
+});
+
+test('the scissor actually scissors', () => {
+  const S = SPELLS.wyrmlance;
+  const crossings = S.braidLength * S.scissorRate / Math.PI;
+  assert.ok(crossings >= 2, `only ${crossings.toFixed(2)} crossings on the rod — it would not read as scissors`);
+  assert.ok(crossings <= 6, 'more than this and the blades blur into a tube');
+  // the blades must genuinely reach the axis (cross) and genuinely reach the
+  // full span (open) — cos() does both, but guard the constants
+  assert.ok(S.scissorRate > 0 && S.coilRadius > 0);
+  assert.ok(S.scissorSpin > 0, 'a bolt hanging in the air must still work its blades');
 });
 
 // ------------------------------------------------------- the corridor -------
 // The one promise the spec is emphatic about: zero spread to the sides. Made
 // concrete as an inequality against the gap the demons keep between themselves.
 
-test('the corridor is narrower than the demons stand apart — at every upgrade stack', () => {
+test('the shear reaches one neighbour at most, and no card widens it', () => {
+  // The scissor deliberately reaches wider than the 1.35 m the grunts keep
+  // between each other: a dead-centre hit CAN now clip the shoulder of the
+  // demon beside it. What must never happen is it reaching past that one.
   const s = createSpellState();
   const reach = () => effectiveStats('wyrmlance', s).sleeveRadius + GRUNT.radius;
-  assert.ok(reach() < GRUNT.separationRadius,
-    `outer reach ${reach()} must stay under separation ${GRUNT.separationRadius}`);
+  const base = reach();
+  assert.ok(base > GRUNT.separationRadius, 'the shear is meant to clip a neighbour');
+  assert.ok(base < GRUNT.separationRadius * 2,
+    `outer reach ${base} must never touch the demon two along (${GRUNT.separationRadius * 2})`);
 
-  // apply every stack of every Wyrmlance card and re-check
+  // and no stack of any card moves it at all — width is authored, never earned
   const cards = UPGRADES.filter((u) => u.category === 'Wyrmlance');
   assert.ok(cards.length >= 5, 'expected the Wyrmlance family');
   for (const card of cards) {
     for (let i = 0; i < (card.maxStacks ?? 1); i++) card.apply({ spellState: s });
   }
-  assert.ok(reach() < GRUNT.separationRadius,
-    'a fully upgraded Wyrmlance still cannot touch the demon beside the one it hit');
+  assert.equal(reach(), base, 'a fully upgraded shear is exactly as wide as a fresh one');
 });
 
 test('the braid is never drawn wider than the volume it damages', () => {
   const s = createSpellState();
   const check = (label) => {
     const st = effectiveStats('wyrmlance', s);
-    const envelope = st.coilRadius + SPELLS.wyrmlance.strandRadius;
-    assert.ok(envelope <= st.coreRadius + GRUNT.radius * st.coreGirthFrac,
-      `${label}: drawn ${envelope} must stay inside the core band`);
-    assert.ok(st.coreRadius <= st.sleeveRadius, `${label}: core must stay inside the sleeve`);
+    // The blades swing out past the core band by design — that is the sweep.
+    // What they must never do is get drawn outside what they can damage.
+    const envelope = st.coilRadius + SPELLS.wyrmlance.strandRadius * STRAND_WIDTH_PEAK;
+    assert.ok(envelope <= st.sleeveRadius,
+      `${label}: drawn ${envelope} must stay inside the shear's reach ${st.sleeveRadius}`);
+    assert.ok(st.coreRadius <= st.sleeveRadius, `${label}: core must stay inside the sweep`);
   };
   check('base');
   s.wyrmlance.radiusMult *= 1.18; check('1 coil');
@@ -78,12 +103,14 @@ function stubGame(enemies, { stoneAt = null } = {}) {
       alive: true,
       name: e.name,
       hits: [],
+      hitFrames: [],
       hp: e.hp ?? 1e9,
       cfg: { radius: GRUNT.radius, height: GRUNT.height },
       pos: new THREE.Vector3(e.x, e.y ?? 0, e.z),
       takeDamage(amount) {
         if (!this.alive) return;
         this.hits.push(amount);
+        this.hitFrames.push(FRAME.n);       // which frame the cut landed on
         this.hp -= amount;
         if (this.hp <= 0) this.alive = false;
       },
@@ -133,7 +160,8 @@ function throwBolt(game, { state = createSpellState(), dt = 1 / 60, frames = 400
     game.player.handWorldPos(1), game.player.handWorldPos(-1),
   ]);
   let n = 0;
-  while (bolt.alive && n++ < frames) bolt.update(dt);
+  FRAME.n = 0;
+  while (bolt.alive && n++ < frames) { FRAME.n = n; bolt.update(dt); }
   const by = {};
   for (const e of game.enemies) by[e.name] = e;
   return { bolt, stats, by, frames: n };
@@ -154,17 +182,17 @@ test('it pierces: every demon on the line is struck, and depth costs nothing', (
   assert.deepEqual(by.near.hits, by.far.hits);
 });
 
-test('the pair bites twice on the line, once on a brush', () => {
+test('both blades close on the line, one blade reaches the sweep', () => {
   const game = stubGame([
     { name: 'centred', x: 0, z: 14 },
-    { name: 'brushed', x: 1.0, z: 20 },   // outside the core, inside the sleeve
+    { name: 'swept', x: 1.1, z: 20 },   // outside the core, inside the shear
   ]);
   const { by, stats } = throwBolt(game);
-  assert.equal(by.centred.hits.length, 2, 'two fangs');
+  assert.equal(by.centred.hits.length, 2, 'two blades');
   assert.deepEqual(by.centred.hits, [stats.damage, stats.damage]);
-  assert.equal(by.brushed.hits.length, 1, 'a brush is a single thin hit');
-  assert.ok(Math.abs(by.brushed.hits[0] - stats.grazeDamage) < 1e-9);
-  assert.ok(by.brushed.hits[0] < stats.coreDamage);
+  assert.equal(by.swept.hits.length, 1, 'the sweep is a single full cut');
+  assert.ok(Math.abs(by.swept.hits[0] - stats.damage) < 1e-9);
+  assert.ok(by.swept.hits[0] < stats.coreDamage);
 });
 
 test('Third Serpent adds a real fang, and thins all of them', () => {
@@ -180,17 +208,20 @@ test('Third Serpent adds a real fang, and thins all of them', () => {
   assert.ok(stats.coreDamage > SPELLS.wyrmlance.damage * 2);
 });
 
-test('nothing spreads sideways — the corridor is exact', () => {
+test('the shear stops dead at its own reach', () => {
   const st = effectiveStats('wyrmlance', createSpellState());
-  const outer = st.sleeveRadius + GRUNT.radius;    // 1.17
+  const outer = st.sleeveRadius + GRUNT.radius;
+  const core = st.coreRadius + GRUNT.radius * st.coreGirthFrac;
   const at = (perp) => {
     const game = stubGame([{ name: 'e', x: perp, z: 18 }]);
-    return throwBolt(game).by.e.hits.length;
+    return throwBolt(game).by.e.hits;
   };
-  assert.equal(at(outer - 0.01), 1, 'just inside the sleeve: a graze');
-  assert.equal(at(outer + 0.01), 0, 'just outside: nothing at all');
-  assert.equal(at(GRUNT.separationRadius), 0,
-    'a demon one full separation away is untouched — this is the zero-AoE promise');
+  assert.equal(at(core - 0.01).length, st.strandCount, 'inside the core: every blade');
+  assert.equal(at(core + 0.01).length, 1, 'past the core: one blade');
+  assert.equal(at(outer - 0.01).length, 1, 'at the edge of the swing: still one blade');
+  assert.equal(at(outer + 0.01).length, 0, 'past it: nothing at all, for full price');
+  assert.equal(at(GRUNT.separationRadius * 2).length, 0,
+    'and it never reaches the demon two along');
 });
 
 test('stone bounds the run, and the line goes one way only', () => {
@@ -374,12 +405,13 @@ test('the caster throws exactly one bolt and pays exactly once', () => {
   assert.equal(caster.tryCast(), false, 'the second press inside the cooldown does nothing');
 });
 
-test('a brush is never worth more than a single fang, at any strand count', () => {
+test('the sweep is exactly one blade at any strand count or damage stack', () => {
   const s = createSpellState();
   const check = (label) => {
     const st = effectiveStats('wyrmlance', s);
-    assert.ok(st.grazeDamage < st.damage,
-      `${label}: graze ${st.grazeDamage} must stay under one fang ${st.damage}`);
+    assert.equal(st.sweepDamage, st.damage, `${label}: the sweep is one blade`);
+    assert.ok(st.sweepDamage < st.coreDamage,
+      `${label}: being caught between the blades must always beat being swept by one`);
   };
   check('base');
   UPGRADES.find((u) => u.id === 'lance_strand').apply({ spellState: s });
@@ -440,4 +472,101 @@ test('the axis follows the camera optical axis, not the rig forward', () => {
   const bolt = game.projectiles[0];
   while (bolt.alive) bolt.update(1 / 60);
   assert.equal(game.enemies[0].hits.length, 2, 'the demon under the crosshair takes both fangs');
+});
+
+// ---------------------------------------------- the blades land in sequence --
+
+test('the blades cut one after another, never on the same frame', () => {
+  const game = stubGame([{ name: 'e', x: 0, z: 16 }]);
+  const { by, stats } = throwBolt(game, { dt: 1 / 60 });
+  assert.equal(by.e.hits.length, stats.strandCount, 'both blades land');
+  const [f0, f1] = by.e.hitFrames;
+  assert.notEqual(f0, f1, 'two cuts on one frame IS the double shot this replaced');
+  const gapFrames = f1 - f0;
+  const expected = SPELLS.wyrmlance.bladeInterval * 60;
+  assert.ok(Math.abs(gapFrames - expected) <= 1.5,
+    `blades landed ${gapFrames} frames apart, expected about ${expected}`);
+});
+
+test('the beat between blades is the same wall-clock gap at any frame rate', () => {
+  for (const dt of [1 / 144, 1 / 60, 1 / 30]) {
+    const game = stubGame([{ name: 'e', x: 0, z: 16 }]);
+    const { by } = throwBolt(game, { dt });
+    const gapSeconds = (by.e.hitFrames[1] - by.e.hitFrames[0]) * dt;
+    assert.ok(Math.abs(gapSeconds - SPELLS.wyrmlance.bladeInterval) <= dt * 1.5,
+      `dt=${dt}: gap was ${gapSeconds.toFixed(3)} s, not ${SPELLS.wyrmlance.bladeInterval}`);
+  }
+});
+
+test('Third Serpent lands three cuts, evenly spaced, still never together', () => {
+  const s = createSpellState();
+  UPGRADES.find((u) => u.id === 'lance_strand').apply({ spellState: s });
+  const game = stubGame([{ name: 'e', x: 0, z: 16 }]);
+  const { by } = throwBolt(game, { state: s, dt: 1 / 60 });
+  assert.equal(by.e.hits.length, 3);
+  const f = by.e.hitFrames;
+  assert.equal(new Set(f).size, 3, 'three distinct frames');
+  const g1 = f[1] - f[0], g2 = f[2] - f[1];
+  assert.ok(Math.abs(g1 - g2) <= 1, `beats should be even, got ${g1} then ${g2}`);
+});
+
+test('a sweep is a single cut — only the core owes a second blade', () => {
+  const st = effectiveStats('wyrmlance', createSpellState());
+  const outer = st.sleeveRadius + GRUNT.radius;
+  const game = stubGame([{ name: 'e', x: outer - 0.05, z: 16 }]);
+  const { by } = throwBolt(game);
+  assert.equal(by.e.hits.length, 1, 'one blade reaches it, and only one');
+  assert.equal(by.e.hits[0], st.sweepDamage);
+});
+
+test('the shear outlives its own flight to pay the blades it still owes', () => {
+  // A demon at the very end of the run is cored on the last frame; the second
+  // blade is due 80 ms later, long after the bolt would otherwise be gone.
+  const stats = effectiveStats('wyrmlance', createSpellState());
+  const range = 20;
+  const game = stubGame([{ name: 'last', x: 0, z: range - 0.4 }]);
+  const origin = new THREE.Vector3(0, GRUNT.height * 0.55, 0);
+  const bolt = new HelixBolt(game, stats, origin, new THREE.Vector3(0, 0, 1), range, true,
+    [new THREE.Vector3(0.36, 1.4, 0), new THREE.Vector3(-0.36, 1.4, 0)]);
+  let n = 0;
+  FRAME.n = 0;
+  while (bolt.alive && n++ < 600) { FRAME.n = n; bolt.update(1 / 60); }
+  assert.equal(game.enemies[0].hits.length, stats.strandCount,
+    'the second blade must not vanish with the bolt');
+  assert.ok(bolt.head >= range, 'and the run really did finish');
+  assert.equal(bolt.pending.length, 0, 'nothing left owing');
+});
+
+test('a blade already owed is not spent on a demon the previous one killed', () => {
+  const st = effectiveStats('wyrmlance', createSpellState());
+  const game = stubGame([
+    { name: 'frail', x: 0, z: 12, hp: st.damage - 1 },
+    { name: 'behind', x: 0, z: 22 },
+  ]);
+  const { by } = throwBolt(game);
+  assert.equal(by.frail.hits.length, 1, 'the queued blade finds a corpse and is dropped');
+  assert.equal(by.frail.alive, false);
+  assert.equal(by.behind.hits.length, 2, 'and the shear carries on through');
+});
+
+test('tearing the arena down mid-flight forfeits the owed blades cleanly', () => {
+  const stats = effectiveStats('wyrmlance', createSpellState());
+  const game = stubGame([{ name: 'e', x: 0, z: 10 }]);
+  const bolt = new HelixBolt(game, stats, new THREE.Vector3(0, GRUNT.height * 0.55, 0),
+    new THREE.Vector3(0, 0, 1), 45, false,
+    [new THREE.Vector3(0.36, 1.4, 0), new THREE.Vector3(-0.36, 1.4, 0)]);
+  // run only until the first blade has landed and the second is still owed —
+  // the window is 80 ms wide, so it must be found rather than guessed at
+  FRAME.n = 0;
+  for (let i = 0; i < 600 && bolt.alive && bolt.pending.length === 0; i++) {
+    FRAME.n = i; bolt.update(1 / 60);
+  }
+  assert.equal(game.enemies[0].hits.length, 1, 'first blade landed, second still owed');
+  assert.equal(bolt.pending.length, 1);
+  bolt.dispose();                       // what clearEntities() does on a run reset
+  assert.equal(bolt.alive, false);
+  assert.equal(bolt.pending.length, 0);
+  bolt.update(1 / 60);                  // must be inert, not throw
+  assert.equal(game.enemies[0].hits.length, 1, 'a disposed bolt deals nothing more');
+  bolt.dispose();                       // idempotent
 });

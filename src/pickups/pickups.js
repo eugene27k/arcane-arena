@@ -1,9 +1,15 @@
 import * as THREE from 'three';
-import { makeRadialGlowTexture } from '../fx/textures.js';
+import { KIND } from '../fx/vfxShader.js';
+import { createCrystalMaterial, cutStone } from '../fx/crystal.js';
 import { randRange } from '../core/mathUtils.js';
 
-let manaGlowTex = null;
-let healthGlowTex = null;
+// What each kind is cut like, and what is burning in it.
+const ESSENCE = {
+  mana: { cut: ['shard', 0.22, 6], color: 0x2c8cff, core: 0xc8f0ff, glow: 0x3aa0ff },
+  health: { cut: ['drop', 0.25, 7], color: 0xff2c40, core: 0xffd0c0, glow: 0xff3848 },
+};
+const GLOW = 1.5;
+const art = {};      // geometry, one per kind, for the life of the page
 
 // ManaEssence & HealthPickup (PRD §16-§17): glowing orbs dropped by enemies;
 // the player must physically approach; orb flies to the player on collect.
@@ -27,41 +33,28 @@ export class Pickup {
     this.collectT = 0;
     this._phase = Math.random() * 10;
 
-    if (!manaGlowTex) {
-      manaGlowTex = makeRadialGlowTexture('rgba(120,220,255,1)', 'rgba(20,80,220,0)');
-      healthGlowTex = makeRadialGlowTexture('rgba(255,120,120,1)', 'rgba(180,20,40,0)');
-    }
-    const isMana = kind === 'mana';
-    const color = isMana ? 0x50c8ff : 0xff5060;
+    const look = ESSENCE[kind];
 
     const spare = orbPool[kind].pop();
     if (spare) {
       this.group = spare.group;
       this.crystal = spare.crystal;
-      this.glowSprite = spare.glow;
       this.group.scale.setScalar(1);
-      this.crystal.rotation.set(0, 0, 0);
-      this.crystal.material.emissiveIntensity = 1.6;
-      this.glowSprite.material.opacity = 0.85;
+      this.crystal.material.emissiveIntensity = GLOW;
     } else {
       this.group = new THREE.Group();
       this.crystal = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(isMana ? 0.26 : 0.24, 0),
-        new THREE.MeshStandardMaterial({
-          color, emissive: color, emissiveIntensity: 1.6, roughness: 0.3,
-        })
+        art[kind] ??= cutStone(...look.cut),
+        createCrystalMaterial({ color: look.color, core: look.core, glow: GLOW, cut: 3.4 }),
       );
+      this.crystal.rotation.z = 0.22;
       this.group.add(this.crystal);
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: isMana ? manaGlowTex : healthGlowTex,
-        blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.85,
-      }));
-      glow.scale.setScalar(1.5);
-      this.group.add(glow);
-      this.glowSprite = glow;
     }
     this.group.position.copy(pos);
     game.scene.add(this.group);
+    // the light round it, and the pool of it on the stone below
+    this.halo = game.particles.mark(KIND.spark, { pos, color: look.glow, hot: 0.55, size: 0.75 });
+    this.pool = game.particles.mark(KIND.pool, { pos: { x: pos.x, y: pos.y - 0.7, z: pos.z }, color: look.glow, hot: 0.5, size: 1.5 });
   }
 
   update(dt) {
@@ -75,6 +68,8 @@ export class Pickup {
       this.pos.lerpVectors(this.basePos, player.center, t * t);
       this.group.position.copy(this.pos);
       this.group.scale.setScalar(1 - t * 0.7);
+      this.halo.at(this.pos);
+      this.pool.alpha = 1 - t;
       if (t >= 1) {
         if (this.kind === 'mana') {
           // Essence Overflow: essence collected at (near-)full mana heals instead
@@ -100,13 +95,13 @@ export class Pickup {
 
     // bob + spin, blink when expiring
     this._phase += dt;
-    this.crystal.rotation.y += dt * 2.2;
-    this.crystal.rotation.x += dt * 0.9;
+    this.crystal.rotation.y += dt * 1.6;
     this.group.position.y = this.basePos.y + Math.sin(this._phase * 2.4) * 0.12;
+    this.halo.y = this.group.position.y;
     if (this.life < 5) {
-      const blink = Math.sin(this.life * 12) > 0 ? 1 : 0.25;
-      this.glowSprite.material.opacity = 0.85 * blink;
-      this.crystal.material.emissiveIntensity = 1.6 * blink;
+      const blink = Math.sin(this.life * 12) > 0 ? 1 : 0.2;
+      this.halo.alpha = this.pool.alpha = blink;
+      this.crystal.material.emissiveIntensity = GLOW * blink;
     }
 
     // collect when the player is close (magnet radius slightly larger on the ground plane)
@@ -120,8 +115,10 @@ export class Pickup {
     if (!this.alive) return;
     this.alive = false;
     this.game.scene.remove(this.group);
+    this.halo.free();
+    this.pool.free();
     // back to the pool intact — see the note above orbPool
-    orbPool[this.kind].push({ group: this.group, crystal: this.crystal, glow: this.glowSprite });
+    orbPool[this.kind].push({ group: this.group, crystal: this.crystal });
   }
 }
 

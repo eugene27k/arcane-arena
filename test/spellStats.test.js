@@ -141,7 +141,11 @@ test('every spell resolves without throwing, at base and heavily upgraded', () =
     });
     const st = effectiveStats(id, s);
     assert.ok(st.damage > 0, `${id} damage`);
-    assert.ok(st.cooldown > 0, `${id} cooldown`);
     assert.ok(st.manaCost >= 0, `${id} manaCost`);
+    // Recovery is only meaningful for a spell that can be cast a second time.
+    // A once-per-run spell has none by definition — what stops the next cast is
+    // the `spent` flag, and a cooldown there would be a number nothing reads.
+    if (SPELLS[id].oncePerRun) assert.equal(st.cooldown, 0, `${id} cooldown`);
+    else assert.ok(st.cooldown > 0, `${id} cooldown`);
   }
 });

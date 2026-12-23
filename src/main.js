@@ -8,15 +8,20 @@ import { CameraRig } from './player/cameraRig.js';
 import { PlayerController } from './player/playerController.js';
 import { ManaShield } from './player/manaShield.js';
 import { SenseMode } from './player/senseMode.js';
+import { TimeDilation } from './player/timeDilation.js';
+import { DemonForm } from './player/demonForm.js';
 import { SpellCaster } from './spells/spellCaster.js';
 import { HelixBolt } from './spells/helixBolt.js';
+import { Soul } from './spells/soul.js';
 import { ParticleSystem, LightPool } from './fx/particles.js';
 import { Effects } from './fx/effects.js';
-import { PostFX } from './fx/postfx.js';
+import { PostFX, targetPixelRatio } from './fx/postfx.js';
 import { AudioEngine } from './audio/audioEngine.js';
 import { MusicPlayer } from './audio/musicPlayer.js';
 import { Hud } from './ui/hud.js';
 import { Menus } from './ui/menus.js';
+import { TitleShot } from './ui/titleShot.js';
+import { logo } from './ui/logo.js';
 import { SpawnManager } from './flow/spawnManager.js';
 import { Portal } from './flow/portal.js';
 import {
@@ -50,13 +55,15 @@ function readBestWave() {
 class Game {
   constructor() {
     const canvas = document.getElementById('game-canvas');
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    // Nothing but the last full-screen pass ever touches the canvas, so it needs
+    // no multisampling and no depth of its own; asking for them cost a resolve
+    // every frame. Size, pixel ratio, shadows and tone mapping belong to PostFX.
+    this.renderer = new THREE.WebGLRenderer({
+      canvas, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(targetPixelRatio(SETTINGS.quality, window.innerWidth, window.innerHeight));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.32;
+    this.renderer.toneMapping = THREE.NoToneMapping;
 
     this.scene = new THREE.Scene();
     // `|| 1`: embedded/backgrounded panes can report a 0×0 window — a 0/0
@@ -69,16 +76,19 @@ class Game {
     const built = buildArena(this.layout, this.scene, this.world, {
       quality: SETTINGS.quality,
       anisotropy: this.renderer.capabilities.getMaxAnisotropy(),
+      renderer: this.renderer,
     });
+    this.arenaLight = built.light;
     this.arenaUpdatables = built.updatables;
     this.setArenaDetail = built.setDetail;
     this.nav = new NavGraph(this.layout.navNodes, this.layout.navEdges);
 
     // fx
     this.post = new PostFX(this.renderer, this.scene, this.camera, SETTINGS.quality);
-    this.particles = new ParticleSystem(this.scene);
+    this.particles = new ParticleSystem(this.scene, this.camera);
     this.lightPool = new LightPool(this.scene, 4);
     this.fx = new Effects(this.scene, this.particles, this.lightPool, this.post);
+    this.fx.ground = (x, z, y) => this.world.groundHeight(x, z, y);
     this.audio = new AudioEngine();
     // Uploaded background music: library loads from IndexedDB now, playback
     // waits for the first user gesture (autoplay policy).
@@ -135,9 +145,15 @@ class Game {
         }
       },
     });
+    this.post.attachLights(built.moonLight, [...this.lightPool.slots.map((s) => s.light), this.player.heroLight], this.player);
     this.caster = new SpellCaster(this);
     this.shield = new ManaShield(this);
     this.sense = new SenseMode(this);
+    this.slow = new TimeDilation(this);
+    // Demon Form. Constructed beside the other three abilities that are not
+    // casts, even though this one *is* cast from a slot: what it owns is a
+    // state the mage is in, and the caster only ever hands it the press.
+    this.demon = new DemonForm(this);
 
     // flow
     this.spawner = new SpawnManager(this, this.layout.spawnPoints);
@@ -186,7 +202,7 @@ class Game {
     this.time = 0;
     this._emberAcc = 0;
     this._lastToastedTrack = null;
-    this._menuAngle = 0;
+    this._title = new TitleShot(this.camera);
     this.godMode = false;
     this.input.addCheatCode(GOD.code, () => this.enableGodMode(), GOD.codeTimeout);
     // Auto Weapon is a saved preference, so a run starts however the last one
@@ -221,6 +237,8 @@ class Game {
     this._prewarmShaders();
     this.clock = new THREE.Clock();
     this.renderer.setAnimationLoop(() => this.frame());
+    this.frame(1 / 60);                       // the first picture, and then the lights come up on it
+    document.body.classList.add('lit');
 
     // debug/verification hooks (harmless in production)
     window.__ARENA = {
@@ -259,6 +277,27 @@ class Game {
         if (on === null || !!on !== this.sense.active) this.sense.toggle();
         return this.sense.active;
       },
+      slow: (on = null) => {
+        if (on === null || !!on !== this.slow.active) this.slow.toggle();
+        const s = this.slow;
+        return { on: s.active, arena: s.arenaScale, mage: s.mageScale, edge: s.edge, vis: +s.vis.toFixed(3) };
+      },
+      learnSlow: () => { this.player.slowTimeUnlocked = true; },
+      learnDemon: () => { this.caster.spellState.demonform.unlocked = true; },
+      demon: (on = null) => {
+        if (on === true && !this.demon.active) { this.caster.select('demonform'); this.caster.tryCast(); }
+        if (on === false) this.demon.end();
+        const d = this.demon;
+        return {
+          on: d.active, left: +d.t.toFixed(2), frac: +d.frac.toFixed(3),
+          spent: d.spent, form: this.player.form, vis: +d.vis.toFixed(3),
+        };
+      },
+      throwSouls: () => this.demon.tryThrow(),
+      souls: () => this.projectiles.filter((p) => p instanceof Soul).map((s) => ({
+        pos: [+s.pos.x.toFixed(2), +s.pos.y.toFixed(2), +s.pos.z.toFixed(2)],
+        target: s.target?.cfg?.id ?? null, life: +s.life.toFixed(2),
+      })),
       senseArrow: () => ({
         on: this.sense.active,
         billT: this.sense.billT,
@@ -325,11 +364,13 @@ class Game {
       new BladePickup(this, below),
       new LifeRelic(this, 'font', below),
     ];
-    // the mage's own robes, and the katana still sheathed on the rig, are the
-    // other cold shaders at run start: the menu camera never has them on screen
+    // The mage's own robes, the katana still sheathed on the rig, and the demon
+    // body Demon Form swaps in are the other cold shaders at run start: the menu
+    // camera never has any of them on screen. All three hang off modelRoot, and
+    // the visible-forcing traverse below is what reaches the hidden two.
     const roots = [
       grunt.root, flyer.root, this.player.modelRoot,
-      ...drops.map((d) => d.group), ...keep.map((k) => k.group),
+      ...drops.map((d) => d.group), ...keep.map((k) => k.group).filter(Boolean),
     ];
     const restore = [];
     for (const r of roots) {
@@ -345,12 +386,20 @@ class Game {
     }
     grunt.root.position.copy(below);
     flyer.root.position.copy(below);
+    // and one of each thing a spell is drawn with: a quad, a strip, the ice
+    this.shield.group.visible = true;
+    this.shield.group.position.copy(below);
+    this.shield.group.children.forEach((o) => { o.frustumCulled = false; });
+    this.fx.warmUp(below);
+    this.particles.update(0);
     try {
       this.post.render(0);
     } catch {
       // a warm-up is an optimisation, never a reason to fail to boot
     }
     for (const [o, culled, visible] of restore) { o.frustumCulled = culled; o.visible = visible; }
+    this.shield.group.visible = false;
+    this.fx.clear();
     // demons and orbs go to their pools, so the first of each in the run is one
     // of these; the rest are simply parked out of the scene, still referenced
     this.scene.remove(grunt.root);
@@ -359,12 +408,13 @@ class Game {
     releaseFlyerModel(flyer);
     for (const d of drops) d.dispose();
     for (const k of keep) {
-      this.scene.remove(k.group);
+      if (k.group) this.scene.remove(k.group);
       this.lightPool.release(k.lightH);   // a parked object holds no rig slot
       k.lightH = null;
       k.alive = false;                    // and is never updated or claimed
       k.done = true;
     }
+    this.particles.clear();
     this._warmObjects = keep;
   }
 
@@ -439,6 +489,9 @@ class Game {
     this.player.godMode = true;
     this.player.hp = this.player.maxHP;
     this.player.mana = this.player.maxMana;
+    // "every spell unlocked" includes the one that isn't in a slot. The rent
+    // takes care of itself: trySpendMana always says yes to a god.
+    this.player.slowTimeUnlocked = true;
     this.caster.applyGodMode();
   }
 
@@ -449,9 +502,19 @@ class Game {
     this.audio.play('uiClick');
     this.clearEntities();
     this.player.reset();
+    // From the title there is no cut: the mage is already standing where the run
+    // begins, so the lens just walks up behind them.
+    if (this.state === 'MENU') {
+      this.player.rest(0, Math.PI);
+      this.cameraRig.yaw = Math.PI;
+      this.cameraRig.pitch = 0.18;
+      this._title.leave();
+    }
     this.caster.reset();
     this.shield.reset();
     this.sense.reset();
+    this.slow.reset();
+    this.demon.reset();
     this.upgrades.reset();
     this.waves.reset();
     this.stats.kills = 0;
@@ -473,6 +536,10 @@ class Game {
     this.shield.reset();
     this.sense.reset();         // MENU ticks nothing: a needle left lit would
                                 // hang over the flyover for the whole menu
+    this.slow.reset();          // and, for the same reason, a turned hourglass
+    this.demon.reset();         // and a descent, which would otherwise leave a
+                                // black body standing in the menu flyover
+    this.player.setMelee('staff'); // the title is a portrait: staff in hand
     this.caster.cancelCharge(); // an abandoned run doesn't get to keep its sun
     this.hud.hide();
     this.menus.showMenu(this.stats.bestWave);
@@ -487,6 +554,16 @@ class Game {
     // Onikiri is never banked across a wave: whatever is in hand lapses here,
     // and a blade left standing in the stone sinks back into it.
     this.caster.dropBlade(true);
+    // A DESCENT DELIBERATELY IS NOT DROPPED HERE, and the omission is the
+    // decision — do not add it by pattern-matching the two lines above. The
+    // blade lapses because kills extend its binding and a blade that crossed a
+    // wave would compound into a permanent sword; the storm is cancelled
+    // because its rocks would rain on the next wave's spawns. Demon Form does
+    // neither: it is a fixed budget of seconds, bought once, that nothing can
+    // extend. Cutting it at the boundary would only mean "do not kill the last
+    // demon while you are one", which is a worse rule than letting a mage who
+    // timed it well open the next wave still wearing the hide. It freezes with
+    // the sim across the upgrade screen like every other clock in the game.
     for (const p of this.pickups) if (p.isBlade) p.dispose();
     // Relics lapse with the wave too. Left standing they would be banked —
     // walk past three of them, then open wave 12 with a full restore in your
@@ -620,6 +697,7 @@ class Game {
       else if (picked?.id === 'unlock_meteor') this.hud.toast('☄️ Meteor Storm learned — press 5');
       else if (picked?.id === 'unlock_megablast') this.hud.toast('🔵 Mega Blast learned — press 6, then hold on');
       else if (picked?.id === 'unlock_wyrmlance') this.hud.toast('🧬 Wyrmlance learned — press 7, and line them up');
+      else if (picked?.id === 'unlock_slowtime') this.hud.toast('⏳ Slow Time learned — press Z: the hall to a third, you to a half');
       else this.hud.toast(`${picked.icon} ${picked.name}`);
       this.input.requestLock();
       this.beginWave(this.waves.wave + 1);
@@ -641,6 +719,12 @@ class Game {
     // circling the corpse. Zeroed here rather than left to fade.
     this.shield.reset();
     this.sense.reset();
+    this.slow.reset();  // the arena's clock is the mage's to hold, and they are gone
+    // The descent dies with the mage who paid for it. DEATH never ticks
+    // demon.update(), so this is the only thing that puts the wizard's body
+    // back under the death camera — and it is done here, before setState, so
+    // the collapse that plays over the next two seconds is the mage's own.
+    this.demon.reset();
     this.caster.cancelCharge();
     this.audio.play('playerDeath');
     this.cameraRig.addTrauma(0.9);
@@ -718,10 +802,8 @@ class Game {
 
     const s = this.state;
     if (s === 'MENU') {
-      this._menuAngle += dt * 0.07;
-      const r = 26;
-      this.camera.position.set(Math.cos(this._menuAngle) * r, 15, Math.sin(this._menuAngle) * r);
-      this.camera.lookAt(0, 2, 0);
+      this.player.rest(dt, Math.PI);
+      this._title.hold(dt);
     } else if (s === 'PREP' || s === 'COMBAT' || s === 'WAVE_COMPLETE') {
       this.updateGameplay(dt, frameInput);
     } else if (s === 'DEATH') {
@@ -751,7 +833,7 @@ class Game {
     // already gathering — changes nothing and must not quietly flip the mode
     // off (and save that as the preference) on the way.
     let picked = 0;
-    for (let n = 1; n <= 7; n++) if (this.input.wasPressed(`Digit${n}`)) picked = n;
+    for (let n = 1; n <= 8; n++) if (this.input.wasPressed(`Digit${n}`)) picked = n;
     if (picked && this.caster.selectSlot(picked)) this.setAutoWeapon(false, 'manual');
     if (frameInput.wheel !== 0 && this.caster.cycle(Math.sign(frameInput.wheel))) {
       this.setAutoWeapon(false, 'manual');
@@ -764,6 +846,11 @@ class Game {
     // and C closes it. It kills nothing; it only says which way.
     if (CONTROLS.senseKeys.some((k) => this.input.wasPressed(k))) this.sense.toggle();
 
+    // Slow Time: the third toggle in that column, on the third bind, billed the
+    // same way — and the only one of them that has to be learned first, so Z
+    // says so out loud rather than doing nothing until it is.
+    if (CONTROLS.slowKeys.some((k) => this.input.wasPressed(k))) this.slow.toggle();
+
     // quick mute
     if (this.input.wasPressed('KeyM')) {
       SETTINGS.muted = !SETTINGS.muted;
@@ -773,10 +860,39 @@ class Game {
       this.hud.toast(SETTINGS.muted ? '🔇 Muted — M to unmute' : '🔊 Sound on');
     }
 
+    // ---------- the three clocks ----------
+    // Slow Time is the only thing in this game that ever parts them, and this
+    // is the one place the split is made. The rule, stated once so that no call
+    // site has to be reasoned about twice:
+    //
+    //   the ARENA — demons, their bolts, the portals they arrive through — runs
+    //     on `worldDt`, a third speed;
+    //   the MAGE — their body, every cooldown, spells already in flight, loot
+    //     on the floor, the ward, the sense — runs on `mageDt`, half speed;
+    //   the LENS — mouse look, the camera arm, trauma, FOV, the HUD, the wave's
+    //     own countdowns and dispensers — runs on real `dt` and never slows.
+    //
+    // The gap between the first two is the ability: the mage really is in slow
+    // motion, and is still 3/2 faster than everything trying to kill them. The
+    // third is why it feels like a power rather than like lag — aim, framing
+    // and readability are the player's, not the mage's, and the moment they
+    // drag the whole thing reads as the game stuttering.
+    //
+    // Ticked here, before the mage has moved and before a single demon has, so
+    // the frame an hourglass runs out of mana is a frame everything is already
+    // back at full speed.
+    this.slow.update(dt);
+    const worldDt = dt * this.slow.arenaScale;
+    const mageDt = dt * this.slow.mageScale;
+
     // player + camera
-    this.player.update(dt, this.input, this.cameraRig.yaw, this.fx);
+    this.player.update(mageDt, this.input, this.cameraRig.yaw, this.fx);
     const sprinting = this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight');
+    // Real dt on purpose — see the LENS clause above. `vel` is halved while the
+    // hourglass is turned, so the sprint-widen threshold is checked against a
+    // quarter of the squared speed and still clears it by an order of magnitude.
     this.cameraRig.update(dt, this.player.pos, sprinting && this.player.vel.lengthSq() > 1);
+    this._title.release(dt);
 
     // casting (hold to fire) — LMB, or a cast key for trackpad players.
     // The keys skip the pointer-lock guard: that guard only exists so the click
@@ -784,7 +900,10 @@ class Game {
     const casting = (this.input.mouseDown && this.input.pointerLocked)
       || CONTROLS.castKeys.some((k) => this.input.isDown(k));
     this.caster.setFiring(casting);   // held beams live inside caster.update()
-    this.caster.update(dt);
+    // Every cooldown, the gather, the beam's tick and Onikiri's binding are the
+    // mage's own rhythm and slow with them: half the casts per real second,
+    // three halves of them per second the demons get to move in.
+    this.caster.update(mageDt);
     if (casting) this.caster.tryCast();
 
     // Staff Strike on its own bind, parallel to casting — RMB / V swings
@@ -805,28 +924,42 @@ class Game {
 
     // entities
     if (this.state === 'COMBAT') {
-      this.spawner.update(dt);
+      this.spawner.update(worldDt);
+      // The relic dispenser is a director, not a thing in the arena — it is on
+      // the same real clock as the prep countdown and the wave itself.
       this.maybeOfferRelic(dt);
     }
-    for (const e of this.enemies) e.update(dt);
+    for (const e of this.enemies) e.update(worldDt);
     this.enemies = this.enemies.filter((e) => {
       if (e.removeMe) { e.dispose(); return false; }
       return true;
     });
-    for (const p of this.projectiles) p.update(dt);
+    for (const p of this.projectiles) p.update(mageDt);
     this.projectiles = this.projectiles.filter((p) => p.alive);
-    for (const p of this.enemyProjectiles) p.update(dt);
+    for (const p of this.enemyProjectiles) p.update(worldDt);
     this.enemyProjectiles = this.enemyProjectiles.filter((p) => p.alive);
-    for (const p of this.pickups) p.update(dt);
+    // Loot is on the mage's side of the line, not the arena's. An essence orb
+    // is theirs: at a third speed it would crawl into the hand over most of a
+    // second, and the despawn clock it lives on is a fairness clock rather than
+    // a fact about the world.
+    for (const p of this.pickups) p.update(mageDt);
     this.pickups = this.pickups.filter((p) => p.alive);
-    for (const t of this.spawner.tasks) t.portal?.update(dt);
+    for (const t of this.spawner.tasks) t.portal?.update(worldDt);
+    // The descent, on the mage's clock like every other timer of theirs — the
+    // katana binding and the Mega Blast gather included. Before the ward and
+    // the sense because it can end the form, and a form that ends this frame
+    // should have ended before anything else reads which body is standing here.
+    this.demon.update(mageDt);
     // after the demons have moved, so a beat of the ward measures where they
-    // actually are rather than where they stood last frame
-    this.shield.update(dt);
+    // actually are rather than where they stood last frame. On the mage's clock
+    // like everything else of theirs: the ward bites half as often per real
+    // second and is billed half as often for it, so the trade it offers is
+    // exactly the one it offered before the hourglass turned.
+    this.shield.update(mageDt);
     // and for the same reason: a needle drawn from last frame's positions lags
     // the world by a frame on top of everything it is already smoothing. After
     // the removeMe filter too, so the scan never sees a disposed body.
-    this.sense.update(dt);
+    this.sense.update(mageDt);
 
     this.hud.update(this, dt);
   }
@@ -860,4 +993,8 @@ class Game {
   }
 }
 
-new Game();
+// The name goes up first and is given a moment to reach the screen: raising the
+// hall holds the page for a second or two, and that is better spent looking at
+// something than at nothing.
+document.querySelector('.game-title').innerHTML = logo();
+setTimeout(() => new Game(), 30);

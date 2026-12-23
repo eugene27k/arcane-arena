@@ -7,15 +7,28 @@ import { UPGRADES, UPGRADE_RULES } from '../src/config/upgradeConfig.js';
 import { UpgradeManager } from '../src/flow/upgradeManager.js';
 import { createSpellState } from '../src/config/spellConfig.js';
 
+function stubPlayer() {
+  return {
+    maxHP: 100, maxMana: 100, dashCooldownMult: 1, essenceOverflow: false,
+    manaDebtRegenMult: 1, slowTimeUnlocked: false, slowCostMult: 1,
+    heal() {}, addMana() {},
+  };
+}
+
 function stubGame(wave = 1) {
   return {
     caster: { spellState: createSpellState() },
     waves: { wave },
-    player: {
-      maxHP: 100, maxMana: 100, dashCooldownMult: 1, essenceOverflow: false,
-      heal() {}, addMana() {},
-    },
+    player: stubPlayer(),
   };
+}
+
+// A bare context for asking a card about itself without a manager. Cards may
+// read anything the real ctx carries — several now gate on run flags that live
+// on the player — so this hands over the whole shape, not the half of it a
+// particular test happens to care about.
+function stubCtx(wave = 1) {
+  return { spellState: createSpellState(), player: stubPlayer(), wave, stacks: new Map() };
 }
 
 // Rolls are weighted-random; anything about "can this ever appear" needs a few.
@@ -78,9 +91,7 @@ test('lightning upgrades are gated behind the unlock', () => {
 });
 
 test('wave-gated upgrades stay out of the pool until their wave', () => {
-  const gated = UPGRADES.filter((u) => u.id !== 'unlock_lightning' && !u.available({
-    spellState: createSpellState(), wave: 1, stacks: new Map(),
-  }));
+  const gated = UPGRADES.filter((u) => u.id !== 'unlock_lightning' && !u.available(stubCtx(1)));
   assert.ok(gated.length > 0, 'expected some gated upgrades');
 
   const early = new UpgradeManager(stubGame(1));
@@ -89,9 +100,7 @@ test('wave-gated upgrades stay out of the pool until their wave', () => {
 });
 
 test('maxStacks is respected — a capped upgrade stops being offered', () => {
-  const capped = UPGRADES.find((u) => u.maxStacks && u.available({
-    spellState: createSpellState(), wave: 1, stacks: new Map(),
-  }));
+  const capped = UPGRADES.find((u) => u.maxStacks && u.available(stubCtx(1)));
   assert.ok(capped, 'expected a capped, wave-1-available upgrade');
 
   const mgr = new UpgradeManager(stubGame(1));

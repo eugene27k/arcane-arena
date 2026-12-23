@@ -1,6 +1,48 @@
 import * as THREE from 'three';
 import { WARD } from '../config/playerConfig.js';
 import { clamp } from '../core/mathUtils.js';
+import { worldLight } from '../world/lightVolume.js';
+import { noiseVolume } from '../fx/noiseVolume.js';
+
+// The bubble: glass you only see edge-on, leaded into hexagons, with light
+// welling along the line where it meets the stone and a ring running over it
+// from wherever something is leaning in.
+//
+// The hexagons are free. The sphere is an icosahedron cut fine, and the points
+// of a triangle that are as near to one corner as to another are exactly the
+// borders of the hexagons round those corners - so all a pixel needs is where it
+// is inside its own triangle.
+const SHELL_VERT = /* glsl */`
+  attribute vec3 aCorner;
+  varying vec3 vW, vN, vB;
+  void main() {
+    vB = aCorner; vN = normalize( mat3( modelMatrix ) * position );
+    vec4 w = modelMatrix * vec4( position, 1.0 ); vW = w.xyz;
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }
+`;
+const SHELL_FRAG = /* glsl */`
+  precision highp float; precision highp sampler3D;
+  uniform sampler3D uNoise, uLvSdf; uniform vec3 uLvMin, uLvInv, uColor, uCore, uHitDir;
+  uniform float uK, uHit, uTime;
+  varying vec3 vW, vN, vB;
+  void main() {
+    vec3 N = normalize( vN ), V = normalize( cameraPosition - vW );
+    // (the last of the rim fades: a sphere of facets has corners there)
+    float nv = clamp( dot( N, V ), 0.0, 1.0 ), rim = pow( 1.0 - nv, 2.6 ) * smoothstep( 0.03, 0.17, nv );
+    float hi = max( vB.x, max( vB.y, vB.z ) ), lo = min( vB.x, min( vB.y, vB.z ) ), mid = 1.0 - hi - lo;
+    float w = fwidth( hi - mid ), lead = smoothstep( 0.05 + w, 0.05 - w, hi - mid );
+    float n = textureLod( uNoise, N * 0.55 + vec3( 0.0, uTime * 0.05, uTime * 0.03 ), 0.0 ).r;
+    float shimmer = smoothstep( 0.45, 0.85, n );
+    float a = acos( clamp( dot( N, uHitDir ), -1.0, 1.0 ) ), front = ( 1.0 - uHit ) * 2.0;
+    float ring = exp( - pow( ( a - front ) * 5.0, 2.0 ) ) * uHit;
+    float d = textureLod( uLvSdf, ( vW - uLvMin ) * uLvInv, 0.0 ).r, weld = smoothstep( 0.30, 0.0, d );
+    vec3 col = uColor * ( rim * ( 0.55 + 0.5 * n ) + 0.012 + weld * ( 0.35 + 0.9 * n ) )
+      + mix( uColor, uCore, 0.5 ) * lead * ( 0.05 + 0.35 * rim + 0.30 * shimmer * rim + 0.8 * ring + 0.25 * weld )
+      + uColor * ring * 0.6;
+    gl_FragColor = vec4( col * uK, 0.0 );
+  }
+`;
 
 // Mana Shield (PRD §40 sibling of SpellCaster: a held ability rather than a
 // cast one). A bubble of spent mana around the mage that sears anything close
@@ -19,26 +61,33 @@ export class ManaShield {
     this.flashT = 0;  // visual kick, decays after every beat that landed
     this._t = 0;
 
-    // Two shells: a soft membrane and a runic lattice just outside it, both
-    // additive and depth-write-free so the wizard reads *through* the ward
-    // instead of being sealed inside an opaque ball.
-    // Front faces only on the membrane: it halves the additive overdraw, and a
-    // camera that ends up inside the bubble sees no shell at all. That alone
-    // isn't enough to keep a close camera clear — see the proximity fade in
-    // update(), which is what actually carries it.
+    // Additive and depth-write-free, so the wizard reads *through* the ward
+    // instead of being sealed inside an opaque ball. Front faces only: it halves
+    // the overdraw, and a camera that ends up inside the bubble sees no shell at
+    // all. That alone isn't enough to keep a close camera clear — see the
+    // proximity fade in update(), which is what actually carries it.
     this.group = new THREE.Group();
     this.group.visible = false;
-    this.skinMat = new THREE.MeshBasicMaterial({
-      color: WARD.color, transparent: true, opacity: 0.1,
-      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide,
-    });
-    this.skin = new THREE.Mesh(new THREE.SphereGeometry(WARD.radius, 24, 16), this.skinMat);
-    this.latticeMat = new THREE.MeshBasicMaterial({
-      color: WARD.coreColor, transparent: true, opacity: 0.16,
-      blending: THREE.AdditiveBlending, depthWrite: false, wireframe: true,
-    }); // no `side` here: wireframe draws lines, and lines are never face-culled
-    this.lattice = new THREE.Mesh(new THREE.IcosahedronGeometry(WARD.radius * 1.01, 1), this.latticeMat);
-    this.group.add(this.skin, this.lattice);
+    const { uLvSdf, uLvMin, uLvInv } = worldLight;
+    const shell = new THREE.IcosahedronGeometry(WARD.radius, 5);
+    const n = shell.attributes.position.count, corner = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) corner[i * 3 + (i % 3)] = 1;
+    shell.setAttribute('aCorner', new THREE.BufferAttribute(corner, 3));
+    this.uniforms = {
+      uLvSdf, uLvMin, uLvInv, uNoise: { value: noiseVolume() },
+      uColor: { value: new THREE.Color(WARD.color).multiplyScalar(1.5) },
+      uCore: { value: new THREE.Color(WARD.coreColor).multiplyScalar(1.6) },
+      uHitDir: { value: new THREE.Vector3(0, 1, 0) },
+      uK: { value: 1 }, uHit: { value: 0 }, uTime: { value: 0 },
+    };
+    this.shell = new THREE.Mesh(shell, new THREE.ShaderMaterial({
+      uniforms: this.uniforms, vertexShader: SHELL_VERT, fragmentShader: SHELL_FRAG,
+      transparent: true, depthWrite: false, side: THREE.FrontSide, toneMapped: false,
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+      blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    }));
+    this.shell.renderOrder = 6;
+    this.group.add(this.shell);
     game.scene.add(this.group);
   }
 
@@ -111,21 +160,20 @@ export class ManaShield {
     // ---------- visuals ----------
     const c = player.center;
     this.group.position.copy(c);
-    this.lattice.rotation.y = this._t * 0.5;
-    this.lattice.rotation.x = Math.sin(this._t * 0.4) * 0.3;
+    this.shell.rotation.y = this._t * 0.12;
     const breathe = 0.5 + 0.5 * Math.sin(this._t * 2.4);
     const kick = this.flashT * this.flashT;
     // Proximity fade, and the reason the ward stays readable: the camera arm
     // collapses to 0.4 m against a wall — deep inside a 2.8 m bubble — and a
     // shell hanging a handspan in front of the lens is violet fog, not a
-    // shield. Face culling alone doesn't cover it (the lattice is lines, which
-    // are never culled), so the whole ward dissolves as the camera closes on
-    // it and is simply gone once the camera is inside. Backing into a corner
-    // is exactly when the fight most needs to be visible.
+    // shield. So the whole ward dissolves as the camera closes on it and is
+    // simply gone once the camera is inside. Backing into a corner is exactly
+    // when the fight most needs to be visible.
     const near = clamp((this.game.camera.position.distanceTo(c) - WARD.radius) / 1.2, 0, 1);
     this.group.visible = near > 0.01;
-    this.skinMat.opacity = (0.07 + 0.03 * breathe + 0.16 * kick) * near;
-    this.latticeMat.opacity = (0.12 + 0.05 * breathe + 0.3 * kick) * near;
+    this.uniforms.uK.value = (0.6 + 0.15 * breathe + 0.6 * kick) * near;
+    this.uniforms.uHit.value = this.flashT;
+    this.uniforms.uTime.value = this._t;
     this.group.scale.setScalar(1 + 0.02 * breathe + 0.05 * kick);
   }
 
@@ -143,6 +191,7 @@ export class ManaShield {
       // stings, so the ward speaks once per beat instead of once per demon
       e.takeDamage(damage, c, 'shield', true);
       game.fx.wardBite(e.center, WARD.coreColor);
+      this.uniforms.uHitDir.value.subVectors(e.center, c).normalize();
       hits++;
     }
     if (hits === 0) return;

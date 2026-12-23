@@ -385,13 +385,13 @@ export class AudioEngine {
       this._tone('sawtooth', WYRM_F0 * 4.5, WYRM_F0 * 1.5, 0.26, 0.1, { delay: 0.012 });
       this._noise(0.22, 0.4, { type: 'bandpass', f0: 2600, f1: 700, q: 1.4 });
     },
-    // The doubled thud: the SECOND tone 28 ms behind the first is the whole
-    // readout. A centred hit sounds like two things landing; a graze like one.
+    // One cut, one thud. The pair is audible because the blades genuinely land
+    // 80 ms apart and this fires once for each — it used to fake the pair with
+    // a delayed second copy, which is precisely the "two shots at once" the
+    // sequential cut replaces.
     wyrmBite() {
       this._tone('sine', 320, 120, 0.16, 0.3);
       this._noise(0.09, 0.28, { type: 'bandpass', f0: 1800, q: 1.6 });
-      this._tone('sine', 320, 120, 0.16, 0.26, { delay: 0.028 });
-      this._noise(0.09, 0.24, { type: 'bandpass', f0: 1800, q: 1.6, delay: 0.028 });
     },
     wyrmGraze() {
       this._tone('sine', 900, 520, 0.07, 0.1);
@@ -467,6 +467,58 @@ export class AudioEngine {
     senseOff() {
       this._tone('sine', 1320, 620, 0.2, 0.09);
       this._noise(0.16, 0.06, { type: 'bandpass', f0: 5200, f1: 1800, q: 2.0 });
+    },
+    // Slow Time: the hourglass turning. A pair of voices sagging most of two
+    // octaves under a filter sweep falling with them — the room's own clock
+    // being pulled down — and the same figure rising, shorter, on the way out.
+    // Longer than any other toggle in the book because it is the only one that
+    // changes how everything else sounds: the demons keep their own audio, and
+    // this has to cover the beat before that reads as slowed.
+    slowOn() {
+      this._tone('triangle', 560, 132, 0.75, 0.15);
+      this._tone('sine', 280, 66, 0.85, 0.11, { delay: 0.02, attack: 0.03 });
+      this._noise(0.8, 0.13, { type: 'bandpass', f0: 3400, f1: 300, q: 0.9 });
+    },
+    slowOff() {
+      this._tone('triangle', 150, 620, 0.3, 0.13);
+      this._noise(0.3, 0.1, { type: 'bandpass', f0: 380, f1: 3800, q: 0.9 });
+    },
+    // Demon Form. The change is the biggest single sound in the game and the
+    // only one built downward: a roar sagging two octaves under a wall of noise
+    // that opens rather than decays, because everything else here announces an
+    // impact and this announces a *body*. Longer than megaImpact on purpose —
+    // it has to cover the frame the model swaps.
+    demonRise() {
+      this._tone('sawtooth', 320, 44, 1.1, 0.42, { detune: -20 });
+      this._tone('sawtooth', 213, 29, 1.2, 0.3, { detune: 24, delay: 0.03 });
+      this._tone('sine', 110, 27, 1.3, 0.5, { attack: 0.02 });
+      this._noise(1.2, 0.5, { f0: 240, f1: 2600, q: 0.6, attack: 0.35 });
+      this._noise(0.5, 0.55, { f0: 2400, f1: 60 });
+    },
+    // Letting go: the same voices climbing back, short, with the hall on them.
+    demonBreak() {
+      this._tone('sawtooth', 60, 300, 0.42, 0.2);
+      this._tone('sine', 30, 190, 0.5, 0.16, { delay: 0.03 });
+      this._noise(0.45, 0.2, { type: 'bandpass', f0: 300, f1: 3600, q: 0.9 });
+    },
+    // Three seconds left: two struck notes a beat apart, dry and unmistakable.
+    demonWarn() {
+      this._tone('square', 220, 150, 0.16, 0.14, { detune: -14 });
+      this._tone('square', 165, 110, 0.22, 0.13, { delay: 0.13, detune: -14 });
+    },
+    // A volley leaving the claws: a breathy upward slip, no attack transient —
+    // souls are exhaled, not fired, and it fires four times a second.
+    soulCast() {
+      this._tone('sine', 300, 720, 0.16, 0.11, { attack: 0.02 });
+      this._tone('triangle', 450, 1080, 0.13, 0.055, { delay: 0.02, attack: 0.02 });
+      this._noise(0.2, 0.13, { type: 'bandpass', f0: 900, f1: 3200, q: 1.3, attack: 0.03 });
+    },
+    // One landing. Cold and thin against the warm thud of every other hit in
+    // the game, so a descent sounds like a different weapon and not a fireball.
+    soulHit() {
+      this._tone('sine', 1500, 420, 0.1, 0.16);
+      this._tone('triangle', 750, 260, 0.13, 0.1, { delay: 0.012 });
+      this._noise(0.07, 0.16, { type: 'highpass', f0: 3200 });
     },
     jump() {
       this._tone('sine', 240, 330, 0.09, 0.1);

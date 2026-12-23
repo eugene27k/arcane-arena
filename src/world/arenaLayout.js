@@ -7,6 +7,16 @@
 
 const STEP_H = 0.36; // max authored step rise (player/grunt stepHeight ~0.5)
 
+// Three great windows to a wall, one to a bay. The glass, the light that falls
+// through it and its reflection on a wet floor are all worked out from these.
+export const WINDOW = { pitch: 18.5, width: 4.4, height: 11, sill: 8.7 };
+
+// The vault: four great piers at (+-pier, +-pier), pointed arches of one height
+// between them and across to the walls, webs of stone on top. Read by the
+// geometry (gothic.js) and by the light bake, which has to agree about where
+// the ceiling is.
+export const VAULT = { pier: 10, wall: 27, spring: 13.2, rise: 11, hole: 7.8 };
+
 // ---------- small helpers ----------
 function box(minX, minY, minZ, maxX, maxY, maxZ, tint, opts = {}) {
   return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ], tint, ...opts };
@@ -62,15 +72,19 @@ const T = {
   wall: 0x4e4858,
   column: 0x565064,
   bridge: 0x525060,
-  stone: 0x5e6258,
+  stone: 0x5e5c60,
   rubble: 0x504a5a,
 };
 
 export function buildLayout() {
   const colliders = [];   // boxes that block movement (also rendered)
   const visuals = [];     // rendered only (no collision)
-  const rimStrips = [];   // emissive abyss warnings
+  const stakes = [];      // iron warnings round the breaches
   const windows = [];     // emissive gothic windows
+  const piers = [];       // { x, z, y } the four that carry the vault
+  const supports = [];    // { x, z, y0, y1 } short columns
+  const stubs = [];       // { x, z, y0, y1 } what is left of taller ones
+  const hung = [];        // boxes that hang on chains from the vault
   const torches = [];     // { pos:[x,y,z] }
   const abyssRects = [];  // { x0,z0,x1,z1 } for glow planes / embers
 
@@ -110,78 +124,60 @@ export function buildLayout() {
   // ================= BRIDGE (11) + stones =================
   colliders.push(box(-1.5, 10.5, -24.5, 1.5, 11, 12, T.bridge));     // high bridge
   stairsRun(colliders, 'x', -24.5, -20.5, -1.5, -8.1, 11, 7, T.stairs); // balcony -> bridge
-  colliders.push(box(3, 11, 12.5, 6.5, 12.2, 16, T.stone));          // floating stone A
-  colliders.push(box(7.5, 12.2, 16.5, 11, 13.4, 20, T.stone));       // floating stone B
-  colliders.push(box(12.5, 12.2, 20.5, 16, 13.4, 24, T.stone));      // floating stone C
+  hung.push(box(3, 11, 12.5, 6.5, 12.2, 16, T.stone));               // hung stone A
+  hung.push(box(7.5, 12.2, 16.5, 11, 13.4, 20, T.stone));            // hung stone B
+  hung.push(box(12.5, 12.2, 20.5, 16, 13.4, 24, T.stone));           // hung stone C
+  colliders.push(...hung);
 
   // ================= COLUMNS =================
   for (const [cx, cz] of [[10, -10], [-10, -10], [10, 10], [-10, 10]]) {
     const base = (cx === -10 && cz === 10) ? -4 : -1; // SW column stands in the pit
-    colliders.push(box(cx - 1.2, base, cz - 1.2, cx + 1.2, 24, cz + 1.2, T.column));
-    // capital / base trim (visual)
-    visuals.push(box(cx - 1.5, 0, cz - 1.5, cx + 1.5, 0.5, cz + 1.5, T.column));
-    visuals.push(box(cx - 1.5, 23.2, cz - 1.5, cx + 1.5, 24, cz + 1.5, T.column));
+    // `art`: solid, but built as real masonry by gothic.js rather than as a box
+    colliders.push(box(cx - 1.2, base, cz - 1.2, cx + 1.2, 24, cz + 1.2, T.column, { art: true, lean: 0.14 }));
+    piers.push({ x: cx, z: cz, y: base === -4 ? -3 : 0 });
   }
   // Broken column stubs (jumpable cover)
-  colliders.push(box(5.1, -1, -14.9, 6.9, 1.3, -13.1, T.rubble));
-  colliders.push(box(-2.9, -1, 15.1, -1.1, 1.3, 16.9, T.rubble));
-  colliders.push(box(13.1, -1, 6.1, 14.9, 1.3, 7.9, T.rubble));
-  colliders.push(box(-20.9, -4, 19.1, -19.1, -1.7, 20.9, T.rubble)); // in the pit
+  for (const [x, z, y0, y1] of [[6, -14, 0, 1.3], [-2, 16, 0, 1.3], [14, 7, 0, 1.3], [-20, 20, -3, -1.7]]) {
+    colliders.push(box(x - 0.9, y0 - 1, z - 0.9, x + 0.9, y1, z + 0.9, T.rubble, { art: true }));
+    stubs.push({ x, z, y0, y1 });
+  }
 
   // ================= WALLS & CEILING =================
-  colliders.push(box(-28.5, -6, -28.5, -27, 26, 28.5, T.wall)); // west
-  colliders.push(box(27, -6, -28.5, 28.5, 26, 28.5, T.wall));   // east
-  colliders.push(box(-27, -6, -28.5, 27, 26, -27, T.wall));     // north
-  colliders.push(box(-27, -6, 27, 27, 26, 28.5, T.wall));       // south
+  colliders.push(box(-28.5, -6, -28.5, -27, 26, 28.5, T.wall, { art: true })); // west
+  colliders.push(box(27, -6, -28.5, 28.5, 26, 28.5, T.wall, { art: true }));   // east
+  colliders.push(box(-27, -6, -28.5, 27, 26, -27, T.wall, { art: true }));     // north
+  colliders.push(box(-27, -6, 27, 27, 26, 28.5, T.wall, { art: true }));       // south
   for (const r of rectSubtract({ x0: -28.5, x1: 28.5, z0: -28.5, z1: 28.5 }, [{ x0: -8, x1: 8, z0: -8, z1: 8 }])) {
-    visuals.push(box(r.x0, 26, r.z0, r.x1, 27.5, r.z1, T.wall)); // ceiling with oculus
+    visuals.push(box(r.x0, 26, r.z0, r.x1, 27.5, r.z1, T.wall, { art: true })); // above the vault, round the hole
   }
 
-  // Wall pilasters (visual depth)
-  for (let i = -21; i <= 21; i += 10.5) {
-    visuals.push(box(-27.4, -1, i - 0.7, -26.6, 22, i + 0.7, T.floorDark));
-    visuals.push(box(26.6, -1, i - 0.7, 27.4, 22, i + 0.7, T.floorDark));
-    visuals.push(box(i - 0.7, -1, -27.4, i + 0.7, 22, -26.6, T.floorDark));
-    visuals.push(box(i - 0.7, -1, 26.6, i + 0.7, 22, 27.4, T.floorDark));
-  }
-
-  // Gothic windows (emissive, on the walls)
-  for (const z of [-16, 0, 16]) {
-    windows.push({ pos: [-26.9, 14, z], size: [0.25, 9, 2.2], axis: 'x' });
-    windows.push({ pos: [26.9, 14, z], size: [0.25, 9, 2.2], axis: 'x' });
-  }
-  for (const x of [-16, 0, 16]) {
-    windows.push({ pos: [x, 14, -26.9], size: [2.2, 9, 0.25], axis: 'z' });
-    windows.push({ pos: [x, 14, 26.9], size: [2.2, 9, 0.25], axis: 'z' });
+  // Gothic windows (emissive, on the walls). `out` points into the wall.
+  const wy = WINDOW.sill + WINDOW.height / 2;
+  for (const a of [-WINDOW.pitch, 0, WINDOW.pitch]) {
+    windows.push({ pos: [-27, wy, a], out: [-1, 0, 0] }, { pos: [27, wy, a], out: [1, 0, 0] });
+    windows.push({ pos: [a, wy, -27], out: [0, 0, -1] }, { pos: [a, wy, 27], out: [0, 0, 1] });
   }
 
   // ================= ABYSS DRESSING =================
-  const strip = (x0, z0, x1, z1) => rimStrips.push(box(x0, 0.02, z0, x1, 0.2, z1, 0xff2a18));
+  // iron stakes at the corners of each breach — visible from any approach angle
   for (const A of abyssRects) {
-    strip(A.x0 - 0.35, A.z0 - 0.35, A.x1 + 0.35, A.z0);       // north rim
-    strip(A.x0 - 0.35, A.z1, A.x1 + 0.35, A.z1 + 0.35);       // south rim
-    strip(A.x0 - 0.35, A.z0, A.x0, A.z1);                     // west rim
-    if (A.x1 < 27) strip(A.x1, A.z0, A.x1 + 0.35, A.z1);      // east rim
-    // warning posts at the corners — visible from any approach angle
-    const posts = [[A.x0, A.z0], [A.x1, A.z0], [A.x0, A.z1], [A.x1, A.z1]];
-    for (const [px, pz] of posts) {
-      if (Math.abs(px) >= 27 || Math.abs(pz) >= 27) continue;
-      rimStrips.push(box(px - 0.09, 0, pz - 0.09, px + 0.09, 1.45, pz + 0.09, 0xff2a18));
+    for (const [px, pz] of [[A.x0, A.z0], [A.x1, A.z0], [A.x0, A.z1], [A.x1, A.z1]]) {
+      if (Math.abs(px) < 27 && Math.abs(pz) < 27) stakes.push({ x: px, z: pz });
     }
   }
-  // Jagged broken-edge rocks (visual only)
-  const jag = (x, z, s, y = 0) => visuals.push(box(x - s, y - 0.5, z - s, x + s, y + 0.28, z + s, T.floorDark, { rot: Math.random() * 0.5, surf: 'rough' }));
-  jag(-12.4, -14.4, 0.8); jag(-23.6, -14.3, 0.7); jag(-12.3, -23.5, 0.7); jag(-18, -13.8, 0.9);
-  jag(16.3, 3.6, 0.8); jag(16.4, -7.5, 0.7); jag(20, 4.3, 0.9); jag(24, -7.8, 0.7);
 
   // ================= SUPPORTS (visual) =================
-  const support = (x, z, y0, y1) => visuals.push(box(x - 0.45, y0, z - 0.45, x + 0.45, y1, z + 0.45, T.floorDark));
-  support(-17, 0, 2.9, -8.5); support(-17, -1, 2.9, -8.5);
+  // Short columns under everything that would otherwise float. The bridge has
+  // none: it hangs from the vault on chains.
+  const support = (x, z, y0, y1) => {
+    supports.push({ x, z, y0, y1 });
+    visuals.push(box(x - 0.3, y0, z - 0.3, x + 0.3, y1, z + 0.3, T.floorDark, { art: true }));
+  };
+  support(-17, 1, 0, 2.9); support(-17, -9, 0, 2.9);
   support(17, 9, 0, 2.9); support(17, 19, 0, 2.9); support(26, 9, 0, 2.9);
   support(-25, -10.5, 0, 6.4); support(-25, -16.5, 0, 6.4); // N1 stair supports
-  support(13, -21, 0, 6.4); support(-13, -21, 0, 6.4); support(0, -21, 0, 6.4);
-  support(7, 21, 0, 6.4); support(20, 21, 0, 6.4);
-  support(0, -14, 7, 10.5); support(0, -2, 0.7, 10.5); support(0, 9, 0, 10.5); // bridge piers
+  support(13, -21, 0, 6.4); support(6.5, -21, 0, 6.4); support(-6.5, -21, 0, 6.4); support(0, -21, 0, 6.4);
+  support(7, 21, 0, 6.4); support(13.5, 21, 0, 6.4); support(20, 21, 0, 6.4);
 
   // ================= TORCHES =================
   for (const [cx, cz] of [[10, -10], [-10, -10], [10, 10], [-10, 10]]) {
@@ -189,10 +185,10 @@ export function buildLayout() {
     const tz = cz - Math.sign(cz) * 1.45;
     torches.push({ pos: [tx, 3.2, tz] });
   }
-  torches.push({ pos: [-26.4, 5.6, -4] });   // west platform wall
-  torches.push({ pos: [26.4, 5.6, 14] });    // east platform wall
-  torches.push({ pos: [0, 9.4, -26.4] });    // north balcony wall
-  torches.push({ pos: [16, 9.4, 26.4] });    // south balcony wall
+  torches.push({ pos: [-26.2, 5.6, -5] });   // west platform wall
+  torches.push({ pos: [25.9, 5.6, 10] });    // east platform, on the wall shaft
+  torches.push({ pos: [-10, 9.6, -25.9] });  // north balcony, on the wall shaft
+  torches.push({ pos: [10, 9.6, 25.9] });    // south balcony, on the wall shaft
 
   // ================= SPAWN POINTS =================
   const spawnPoints = {
@@ -256,7 +252,7 @@ export function buildLayout() {
   ];
 
   return {
-    colliders, visuals, rimStrips, windows, torches, abyssRects, spawnPoints,
+    colliders, visuals, windows, piers, supports, stubs, hung, stakes, torches, abyssRects, spawnPoints,
     navNodes, navEdges,
     bounds: { min: [-27, -6, -27], max: [27, 26, 27] },
     oculus: { x0: -8, x1: 8, z0: -8, z1: 8 },

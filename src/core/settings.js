@@ -8,8 +8,8 @@ const DEFAULTS = {
   fov: 74,         // base FOV in degrees (sprint widening stays relative)
   volume: 1,       // 0..1 multiplier on the master gain
   muted: false,
-  quality: 'medium',     // 'low' | 'medium' | 'high' — post stack, AO, atmosphere
-  gfxRev: 2,             // bumped when preset costs change; forces a re-pick below
+  quality: 'medium',     // 'low' | 'medium' | 'high' — resolution, fog, reflections, shadows
+  gfxRev: 3,             // bumped when preset costs change; forces a re-pick below
   // Auto Weapon: the cast button draws its own spell every shot. A play-style
   // preference rather than a run state, so it outlives a death like the rest.
   autoWeapon: false,
@@ -33,7 +33,8 @@ function load() {
 
     // gfxRev 1 shipped a far more expensive 'high' (4x MSAA at 2x device pixel
     // ratio — ~22 fps on an M4 Air) and defaulted to it. Anyone carrying that
-    // saved choice is moved to the new default once. Read the revision off
+    // saved choice is moved to the new default once (and again at gfxRev 3, when
+    // the renderer changed and all three presets with it). Read the revision off
     // `raw`, not `out`: the loop above has already filled a missing gfxRev in
     // with the current value, which would hide the very case this detects. And
     // persist immediately, so a later deliberate pick of 'high' sticks.

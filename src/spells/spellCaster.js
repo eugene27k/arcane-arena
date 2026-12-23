@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SPELLS, AUTO, autoDrawable, autoHeft, createSpellState, effectiveStats, isChannelled } from '../config/spellConfig.js';
+import { SPELLS, AUTO, autoDrawable, autoHeft, createSpellState, effectiveStats, isChannelled, reelExcluded } from '../config/spellConfig.js';
 import { GOD } from '../config/playerConfig.js';
 import { clamp, randRange, pick } from '../core/mathUtils.js';
 import { Projectile } from './projectile.js';
@@ -151,9 +151,17 @@ export class SpellCaster {
     return player.mana - stats.castThreshold >= floor;
   }
 
+  // Is a descent running right now? Asked all over this class, because while
+  // one is, this class is almost entirely switched off: the book is sealed, the
+  // reel stops spinning, and both attack binds throw souls instead. Read off
+  // the form rather than mirrored here, so there is exactly one answer.
+  get demonActive() { return !!this.game.demon?.active; }
+
   // True while the selected spell is unaffordable and the staff is what the
   // cast button will actually swing. The HUD reads this to show the handover.
   get meleeFallbackActive() {
+    // Nothing hands over to the staff during a descent — there is no staff.
+    if (this.demonActive) return false;
     const spell = SPELLS[this.selected];
     if (!spell || spell.type === 'melee') return false;
     if (!this.isUnlocked(this.meleeId)) return false;
@@ -226,8 +234,10 @@ export class SpellCaster {
     }
     // The reel runs after recovery ticks down, so a weapon that came off
     // cooldown this frame is drawable this frame, and before the channels below
-    // read `selected`, so a draw takes effect on the frame it happened.
-    if (this.auto) this._updateAuto(dt);
+    // read `selected`, so a draw takes effect on the frame it happened. It does
+    // not spin during a descent: the book is sealed, so a reel rotating the
+    // slot behind the demon's back would only be a HUD flicker.
+    if (this.auto && !this.demonActive) this._updateAuto(dt);
     if (this.pendingMeteors.length > 0) this._updateStorm(dt);
     if (this.bladeT > 0) this._updateBlade(dt);
     if (this.charge) this._updateCharge(dt);
@@ -284,7 +294,11 @@ export class SpellCaster {
   // cooldown, and payable without dipping into the reserve.
   _autoReady(id) {
     const spell = SPELLS[id];
-    if (!spell || spell.type === 'melee') return false;
+    // The same exclusion autoDrawable() applies, and it has to be applied here
+    // too: a mage who selected Demon Form by hand and *then* switched the reel
+    // on would otherwise pass this check, and the reel would decide the slot
+    // was already loaded and never spin again.
+    if (!spell || reelExcluded(spell)) return false;
     if (!this.isUnlocked(id)) return false;
     if ((this.cooldowns[id] ?? 0) > 0) return false;
     return this._autoAffordable(this.stats(id));
@@ -418,6 +432,12 @@ export class SpellCaster {
     const game = this.game;
     const player = game.player;
     if (!player.alive) return false;
+    // A descent owns the trigger outright. This is the "instead of other
+    // weapons" clause of Demon Form, and it is checked before anything else in
+    // this method — before the slot, before the mana, before the staff — so
+    // there is no ordering in here that could let one of the mage's weapons
+    // fire out of a body that no longer has it.
+    if (this.demonActive) return game.demon.tryThrow();
     // Already gathering: the cast button can't start a second one, but it is
     // never dead weight either — it swings the staff, same as a dry pool does.
     if (this.charging) return this.tryMelee();
@@ -426,6 +446,16 @@ export class SpellCaster {
 
     const stats = this.stats(id);
     if (stats.type === 'melee') return this.tryMelee();
+
+    // A once-per-run spell that has already been spent. Refused ahead of the
+    // mana check and out loud: silence here would read as a dropped input, and
+    // the dry-pool handover below would otherwise answer a press aimed at the
+    // descent by swinging the staff, which says the wrong thing entirely.
+    if (stats.oncePerRun && this.spellState[id].spent) {
+      game.hud.toast(`${stats.icon} ${stats.name} is spent — one descent to a run`);
+      game.audio.play('manaFail');
+      return false;
+    }
 
     // A live beam owns the trigger. It sustains below the level a fresh strike
     // needs (see the hysteresis in _updateBeam), so the dry-pool handover below
@@ -485,6 +515,15 @@ export class SpellCaster {
       return true;
     }
 
+    // Demon Form is unaimed like a nova and, like a storm, is about what the
+    // mage becomes rather than about where they are pointing. The mana is gone
+    // by the time this runs; DemonForm.enter() does the rest.
+    if (stats.type === 'demonform') {
+      player.triggerCastAnim(-1.25);
+      game.demon.enter(stats);
+      return true;
+    }
+
     // Mega Blast doesn't fire from here — it starts gathering, and
     // _updateCharge() throws it five seconds later.
     if (stats.type === 'megablast') {
@@ -507,6 +546,11 @@ export class SpellCaster {
   tryMelee() {
     const game = this.game;
     if (!game.player.alive) return false;
+    // The other half of "instead of other weapons": RMB / V is an attack bind
+    // like the cast button, and during a descent it throws the same souls. A
+    // demon does not carry a staff, and leaving this bind swinging one would be
+    // the single most obvious hole in the transformation.
+    if (this.demonActive) return game.demon.tryThrow();
     const id = this.meleeId;
     if (!this.isUnlocked(id)) return false;
     if ((this.cooldowns[id] ?? 0) > 0 || this.swingT > 0) return false;

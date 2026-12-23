@@ -9,6 +9,11 @@
   --mana-bg: #101c33;
   --panel: rgba(10, 8, 16, 0.82);
   --panel-border: rgba(216, 180, 106, 0.35);
+  --ink: #0a0612;
+  --violet: #b592ff;
+  /* a bar that comes to a point at both ends, like a lancet laid on its side */
+  --lancet: polygon(0 50%, min(9px, 50%) 0, calc(100% - min(9px, 50%)) 0, 100% 50%, calc(100% - min(9px, 50%)) 100%, min(9px, 50%) 100%);
+  --lozenge: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 
 html, body {
@@ -20,7 +25,16 @@ html, body {
   user-select: none;
 }
 
-#game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+/* Dark until there is something to see: raising the hall takes a second or two,
+   and it is better to have the lights come up than to have the picture arrive. */
+#game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 1.1s ease-out; }
+body.lit #game-canvas { opacity: 1; }
+
+/* the engravings (src/ui/glyphs.js), each lit from behind in its own colour */
+.glyph { display: block; width: 100%; height: 100%; overflow: visible; }
+.g-fire { --glow: 255, 138, 48; } .g-storm { --glow: 96, 180, 255; } .g-frost { --glow: 150, 214, 255; } .g-arcane { --glow: 168, 124, 255; }
+.g-venom { --glow: 60, 226, 150; } .g-soul { --glow: 130, 150, 255; } .g-blood { --glow: 255, 84, 70; } .g-steel { --glow: 200, 214, 240; }
+.g-gold { --glow: 236, 186, 96; } .g-sense { --glow: 64, 216, 208; } .g-void { --glow: 120, 104, 160; }
 
 .hidden { display: none !important; }
 
@@ -28,49 +42,76 @@ html, body {
 .screen {
   position: fixed; inset: 0; z-index: 20;
   display: flex; align-items: center; justify-content: center;
-  background: radial-gradient(ellipse at center, rgba(20, 10, 30, 0.72) 0%, rgba(4, 2, 8, 0.94) 100%);
+  background: radial-gradient(ellipse at center, rgba(16, 9, 26, 0.62) 0%, rgba(5, 3, 10, 0.93) 100%);
   backdrop-filter: blur(2px);
 }
 
 .menu-inner { text-align: center; padding: 40px; }
 
-.game-title {
-  font-size: 84px; letter-spacing: 0.28em; line-height: 1.05;
-  color: var(--gold);
-  text-shadow: 0 0 24px rgba(216, 140, 60, 0.55), 0 0 90px rgba(140, 40, 200, 0.4);
-  margin-bottom: 18px; font-weight: 400;
-}
+.game-title { width: min(520px, 80vw); margin: 0 0 20px -9px; font-weight: 400; }
 
-.tagline { color: #9a8fb0; font-style: italic; margin-bottom: 10px; letter-spacing: 0.06em; }
+.logo { display: block; width: 100%; height: auto; }
+.flourish { display: block; margin: 12px auto 18px; max-width: 80vw; }
+.tagline { color: #b9aecb; font-style: italic; font-size: 17px; margin-bottom: 10px; letter-spacing: 0.05em; text-shadow: 0 1px 6px rgba(5, 3, 10, 0.9); }
 .best-wave { color: var(--gold); margin-bottom: 6px; letter-spacing: 0.12em; }
 
 .menu-buttons { display: flex; flex-direction: column; gap: 14px; align-items: center; margin: 28px 0; }
 
 .menu-btn {
-  font-family: inherit; font-size: 20px; letter-spacing: 0.18em;
-  padding: 14px 54px; min-width: 300px;
-  background: rgba(24, 16, 36, 0.85); color: #d8cdb8;
-  border: 1px solid var(--panel-border); cursor: pointer;
-  transition: all 0.15s ease;
+  position: relative; font-family: inherit; font-size: 19px; letter-spacing: 0.2em; text-indent: 0.2em;
+  padding: 14px 54px; min-width: 320px; color: #d8cdb8; border: 0; cursor: pointer;
+  background: linear-gradient(90deg, rgba(20, 12, 34, 0), rgba(30, 18, 48, 0.86) 24%, rgba(30, 18, 48, 0.86) 76%, rgba(20, 12, 34, 0));
+  transition: color 0.18s ease, text-shadow 0.18s ease;
 }
-.menu-btn:hover {
-  background: rgba(60, 34, 80, 0.9); color: #fff; border-color: var(--gold);
-  box-shadow: 0 0 18px rgba(216, 180, 106, 0.35);
+.menu-btn:hover { color: #fff3d0; text-shadow: 0 0 18px rgba(240, 190, 110, 0.75); }
+.menu-btn.primary { color: #f0cd86; }
+.menu-btn.primary:hover { color: #fff3d0; }
+/* two rules that draw apart when it is about to be pressed */
+.menu-btn::before, .menu-btn::after {
+  content: ''; position: absolute; left: 0; right: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--gold), transparent);
+  opacity: 0.4; transform: scaleX(0.72); transition: transform 0.25s ease, opacity 0.18s ease;
 }
-.menu-btn.primary { border-color: var(--gold); color: var(--gold); }
-.menu-btn.primary:hover { color: #ffe9b0; }
+.menu-btn::before { top: 0; }
+.menu-btn::after { bottom: 0; }
+.menu-btn:hover::before, .menu-btn:hover::after, .menu-btn:focus-visible::before, .menu-btn:focus-visible::after { opacity: 1; transform: none; }
+.menu-btn:focus { outline: none; }
+
+/* ---------- The title ---------- */
+/* The hall is the picture here, so the screen in front of it is only as dark as
+   the words need, on the side the words are. */
+#menu-screen {
+  justify-content: flex-start; backdrop-filter: none;
+  background:
+    linear-gradient(90deg, rgba(7, 4, 13, 0.9) 0%, rgba(7, 4, 13, 0.72) 24%, rgba(7, 4, 13, 0.3) 45%, rgba(7, 4, 13, 0) 62%),
+    linear-gradient(0deg, rgba(7, 4, 13, 0.62) 0%, rgba(7, 4, 13, 0) 28%);
+}
+#menu-screen .menu-inner { text-align: left; width: min(660px, 94vw); padding: 24px 0 24px clamp(26px, 6.4vw, 124px); }
+#menu-screen .menu-buttons { align-items: flex-start; gap: 2px; margin: 30px 0 30px -24px; }
+#menu-screen .menu-btn { text-align: left; text-indent: 0; font-size: 22px; letter-spacing: 0.14em; padding: 11px 24px 11px 48px; min-width: 330px; background: none; text-shadow: 0 1px 8px rgba(5, 3, 10, 0.95); }
+#menu-screen .menu-btn:hover { background: linear-gradient(90deg, rgba(120, 78, 190, 0.34), rgba(120, 78, 190, 0)); }
+#menu-screen .menu-btn::before { left: 24px; right: auto; top: 50%; width: 11px; height: 11px; margin-top: -6px; background: var(--gold); clip-path: var(--lozenge); opacity: 0.55; transform: scale(0.6); }
+#menu-screen .menu-btn:hover::before, #menu-screen .menu-btn:focus-visible::before { background: #ffe9b0; opacity: 1; transform: none; }
+#menu-screen .menu-btn::after { left: 48px; background: linear-gradient(90deg, var(--gold), transparent); transform: scaleX(0); transform-origin: 0 0; }
+#menu-screen .menu-btn:hover::after, #menu-screen .menu-btn:focus-visible::after { transform: scaleX(0.8); }
+body:not(.lit) #menu-screen .menu-inner > :not(.game-title) { opacity: 0; }
+#menu-screen .menu-inner > * { transition: opacity 0.9s ease-out 0.25s; }
 
 .controls-hint {
-  margin-top: 26px; display: flex; flex-wrap: wrap; gap: 10px 22px; justify-content: center;
-  color: #7a7090; font-size: 14px; max-width: 560px; margin-left: auto; margin-right: auto;
+  display: flex; flex-wrap: wrap; gap: 9px 20px; max-width: 560px;
+  color: #a79dbd; font-size: 13px; line-height: 1.5; text-shadow: 0 1px 4px rgba(5, 3, 10, 0.95);
 }
-.controls-hint b { color: #c8b890; }
+.controls-hint b {
+  display: inline-block; margin-right: 6px; padding: 0 7px; font-weight: 400; font-size: 12px; line-height: 19px; color: #ecdcb4;
+  border: 1px solid rgba(216, 180, 106, 0.4); border-radius: 3px; background: rgba(12, 8, 20, 0.72);
+}
+.controls-hint i { color: #857b9c; }
 
 .pause-title, .death-title {
-  font-size: 52px; letter-spacing: 0.3em; color: var(--gold); margin-bottom: 8px;
-  text-shadow: 0 0 22px rgba(216, 140, 60, 0.5);
+  font-size: 50px; font-weight: 400; letter-spacing: 0.3em; text-indent: 0.3em; color: #f0cd86; margin-bottom: 4px;
+  text-shadow: 0 0 26px rgba(216, 140, 60, 0.5), 0 3px 8px rgba(0, 0, 0, 0.8);
 }
-.death-title { color: #d05050; text-shadow: 0 0 26px rgba(200, 40, 40, 0.6); }
+.death-title { color: #e2604e; text-shadow: 0 0 34px rgba(200, 40, 30, 0.7), 0 3px 8px rgba(0, 0, 0, 0.8); }
 
 .death-stats { margin: 22px 0 6px; font-size: 22px; line-height: 1.8; letter-spacing: 0.08em; color: #cfc4ac; }
 .death-stats b { color: var(--gold); }
@@ -78,39 +119,58 @@ html, body {
 /* ---------- Upgrade screen ---------- */
 .upgrade-inner { text-align: center; }
 #upgrade-title {
-  font-size: 44px; letter-spacing: 0.26em; color: var(--gold);
-  text-shadow: 0 0 20px rgba(216, 140, 60, 0.5); margin-bottom: 6px;
+  font-size: 42px; font-weight: 400; letter-spacing: 0.26em; text-indent: 0.26em; color: #f0cd86;
+  text-shadow: 0 0 24px rgba(216, 140, 60, 0.5), 0 3px 8px rgba(0, 0, 0, 0.8);
 }
-.upgrade-sub { color: #9a8fb0; font-style: italic; margin-bottom: 30px; letter-spacing: 0.1em; }
+.upgrade-sub { color: #b9aecb; font-style: italic; margin-bottom: 30px; letter-spacing: 0.1em; }
 
-#upgrade-cards { display: flex; gap: 26px; justify-content: center; }
+#upgrade-cards { display: flex; gap: 30px; justify-content: center; }
 
+/* Each choice is a window: an arch of leaded dark with the sign of what it
+   teaches burning in the head of it, in that thing's own colour (--hue, set per
+   card) so three of them can be told apart before a word is read. */
 .upgrade-card {
-  width: 240px; padding: 26px 20px 22px;
-  background: linear-gradient(180deg, rgba(28, 18, 44, 0.95), rgba(12, 8, 20, 0.95));
-  border: 1px solid var(--panel-border); cursor: pointer;
-  transition: all 0.16s ease; position: relative;
+  --hue: var(--gold);
+  position: relative; width: 262px; min-height: 408px; padding: 40px 24px 46px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center;
+  border: 1px solid color-mix(in srgb, var(--hue) 40%, #4a3a28);
+  border-radius: 131px 131px 5px 5px / 168px 168px 5px 5px;
+  background: radial-gradient(ellipse 88% 42% at 50% 27%, color-mix(in srgb, var(--hue) 24%, transparent), transparent), linear-gradient(180deg, rgba(36, 23, 56, 0.97), rgba(12, 8, 20, 0.98) 64%);
+  box-shadow: inset 0 0 0 5px rgba(9, 6, 16, 0.92), inset 0 0 0 6px rgba(216, 180, 106, 0.3), 0 20px 44px rgba(0, 0, 0, 0.6);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  animation: card-in 0.55s cubic-bezier(0.2, 0.9, 0.3, 1.12) backwards; animation-delay: calc(var(--turn, 0) * 80ms);
 }
+@keyframes card-in { from { opacity: 0; transform: translateY(46px) scale(0.94); } }
 .upgrade-card:hover {
-  transform: translateY(-6px); border-color: var(--gold);
-  box-shadow: 0 0 30px rgba(216, 180, 106, 0.35), 0 14px 30px rgba(0,0,0,0.5);
+  transform: translateY(-9px); border-color: var(--hue);
+  box-shadow: inset 0 0 0 5px rgba(9, 6, 16, 0.92), inset 0 0 0 6px color-mix(in srgb, var(--hue) 70%, transparent), 0 0 46px color-mix(in srgb, var(--hue) 42%, transparent), 0 26px 50px rgba(0, 0, 0, 0.6);
 }
-.upgrade-card .u-icon { font-size: 46px; margin-bottom: 12px; filter: drop-shadow(0 0 10px rgba(255,180,80,0.6)); }
-.upgrade-card .u-cat {
-  font-size: 11px; letter-spacing: 0.22em; text-transform: uppercase; color: #8878a8; margin-bottom: 8px;
+.upgrade-card .u-icon { position: relative; width: 92px; height: 92px; margin: 18px 0 30px; filter: drop-shadow(0 0 14px color-mix(in srgb, var(--hue) 65%, transparent)); transition: transform 0.25s ease; }
+.upgrade-card:hover .u-icon { transform: scale(1.08); }
+/* the light it throws up the arch */
+.upgrade-card .u-icon::before {
+  content: ''; position: absolute; inset: -44px; z-index: -1; opacity: 0.55;
+  background: repeating-conic-gradient(from 4deg, color-mix(in srgb, var(--hue) 34%, transparent) 0 5deg, transparent 7deg 13deg, color-mix(in srgb, var(--hue) 34%, transparent) 15deg);
+  -webkit-mask: radial-gradient(circle, #000 26%, transparent 68%); mask: radial-gradient(circle, #000 26%, transparent 68%);
 }
-.upgrade-card .u-name { font-size: 21px; color: var(--gold); letter-spacing: 0.06em; margin-bottom: 10px; }
-.upgrade-card .u-desc { font-size: 14px; color: #b0a692; line-height: 1.45; }
-.upgrade-card.new-spell { border-color: rgba(120, 190, 255, 0.5); }
-.upgrade-card.new-spell .u-name { color: #8fd0ff; }
-.upgrade-card.new-spell:hover { border-color: #8fd0ff; box-shadow: 0 0 30px rgba(120, 190, 255, 0.4), 0 14px 30px rgba(0,0,0,0.5); }
+.upgrade-card .u-cat { font-size: 11px; letter-spacing: 0.24em; text-indent: 0.24em; text-transform: uppercase; color: color-mix(in srgb, var(--hue) 72%, #cfc6e0); margin-bottom: 8px; }
+.upgrade-card .u-name { font-size: 22px; line-height: 1.2; color: #f3d9a2; letter-spacing: 0.04em; margin-bottom: 11px; }
+.upgrade-card .u-desc { font-size: 14px; color: #c4bacf; line-height: 1.46; }
+/* the key that takes it */
+.upgrade-card .u-key {
+  position: absolute; left: 50%; bottom: -16px; width: 32px; height: 32px; margin-left: -16px; line-height: 32px; text-align: center;
+  font-size: 13px; color: #f3d9a2; background: color-mix(in srgb, var(--hue) 70%, #8a744a); clip-path: var(--lozenge);
+}
+.upgrade-card .u-key::before { content: ''; position: absolute; inset: 2px; z-index: -1; background: var(--ink); clip-path: var(--lozenge); }
+.upgrade-card.new-spell { border-width: 2px; }
 
 /* ---------- HUD ---------- */
-#hud { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+#hud { position: fixed; inset: 0; z-index: 10; pointer-events: none; animation: hud-in 0.8s ease-out 0.35s backwards; }
+@keyframes hud-in { from { opacity: 0; } }
 
 #crosshair {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: 28px; height: 28px;
+  width: 30px; height: 30px;
 }
 .ch-dot {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
@@ -118,8 +178,9 @@ html, body {
   box-shadow: 0 0 4px rgba(255, 220, 160, 0.8);
 }
 .ch-ring {
-  position: absolute; inset: 0; border-radius: 50%;
-  border: 1px solid rgba(255, 240, 210, 0.4);
+  position: absolute; inset: 0; border-radius: 50%; transform: rotate(45deg);
+  border: 1.5px solid; border-color: rgba(255, 240, 210, 0.62) transparent;
+  filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.9));
 }
 
 #hitmarker {
@@ -159,6 +220,33 @@ html, body {
   transition: opacity 0.12s linear;
 }
 @keyframes lowhp-pulse { 0%, 100% { opacity: 0.18; } 50% { opacity: 0.62; } }
+
+/* Slow Time: the frame while the arena is running at a third speed. Cold, still
+   and pulled in from the corners — the opposite of the damage vignette, which
+   is warm and closing on you. Deliberately weak (0.28 at the very edge, nothing
+   at all across the middle two thirds of the frame): the demons themselves are
+   the real readout, and a wash strong enough to be noticed on its own would be
+   worn for five seconds at exactly the moment the player most needs to see. Its
+   opacity is driven frame by frame from TimeDilation.vis, which is why there is
+   no transition here — the fade is already in the number. */
+#vignette-slow {
+  position: absolute; inset: 0; opacity: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse at center, rgba(0,0,0,0) 58%, rgba(150, 180, 235, 0.28) 100%),
+    radial-gradient(ellipse at center, rgba(0,0,0,0) 72%, rgba(10, 14, 26, 0.34) 100%);
+}
+
+/* Demon Form: the frame goes DARK at the edges, not hot. The thing looking out
+   of this camera is a black soul, and a red wash would say the opposite — it
+   would read as damage, or as the fire the demons themselves are made of. So the
+   corners are smothered in near-black with one thin cold rim of the same
+   periwinkle the souls are, which is the only colour this whole feature owns. */
+#vignette-demon {
+  position: absolute; inset: 0; opacity: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse at center, rgba(0,0,0,0) 50%, rgba(8, 6, 18, 0.62) 100%),
+    radial-gradient(ellipse at center, rgba(0,0,0,0) 82%, rgba(120, 140, 230, 0.16) 100%);
+}
 
 /* Directional damage indicators: arc glows orbiting the crosshair, rotated
    toward the damage source (angle updates live as the camera turns). */
@@ -220,9 +308,12 @@ html, body {
   position: absolute; top: 26px; left: 50%; transform: translateX(-50%); text-align: center;
 }
 #wave-label {
-  font-size: 30px; letter-spacing: 0.34em; color: var(--gold);
-  text-shadow: 0 0 14px rgba(216, 140, 60, 0.55), 0 2px 4px rgba(0,0,0,0.8);
+  display: flex; align-items: center; justify-content: center; gap: 16px;
+  font-size: 28px; letter-spacing: 0.34em; text-indent: 0.34em; color: #f0cd86; white-space: nowrap;
+  text-shadow: 0 0 16px rgba(216, 140, 60, 0.55), 0 2px 5px rgba(0, 0, 0, 0.95);
 }
+#wave-label::before, #wave-label::after { content: ''; width: 84px; height: 1px; background: linear-gradient(90deg, transparent, var(--gold)); }
+#wave-label::after { transform: scaleX(-1); }
 #enemies-label {
   margin-top: 4px; font-size: 15px; letter-spacing: 0.12em; color: #b8ab90;
   text-shadow: 0 1px 3px rgba(0,0,0,0.9);
@@ -249,41 +340,58 @@ html, body {
   50% { box-shadow: 0 0 20px rgba(240, 190, 90, 0.5); opacity: 1; }
 }
 
-#bars { position: absolute; left: 34px; bottom: 30px; width: 320px; }
-.bar-row { margin-top: 8px; }
+#bars { position: absolute; left: 34px; bottom: 28px; width: 336px; }
+/* A breath of dark behind the whole column, so it can be read over firelight. */
+#bars::before {
+  content: ''; position: absolute; inset: -34px -70px -34px -60px; z-index: -1;
+  background: radial-gradient(ellipse at 36% 56%, rgba(6, 4, 12, 0.72), rgba(6, 4, 12, 0.36) 46%, rgba(6, 4, 12, 0) 72%);
+}
+.bar-row { margin-top: 7px; }
 .bar {
-  position: relative; height: 24px; background: rgba(8, 6, 12, 0.8);
-  border: 1px solid var(--panel-border); overflow: hidden;
+  position: relative; height: 25px; clip-path: var(--lancet);
+  background: linear-gradient(180deg, #f3d9a2, #a67a3a 48%, #6a451c);
+}
+.bar::before { content: ''; position: absolute; inset: 1.5px 2.5px; clip-path: var(--lancet); background: linear-gradient(180deg, #0b0712, #191026); }
+/* a gloss along the glass and a tick at every quarter, over whatever is in it */
+.bar::after {
+  content: ''; position: absolute; inset: 1.5px 2.5px; clip-path: var(--lancet);
+  background:
+    linear-gradient(90deg, transparent calc(25% - 0.5px), rgba(8, 5, 14, 0.5) 0 calc(25% + 0.5px), transparent 0 calc(50% - 0.5px), rgba(8, 5, 14, 0.5) 0 calc(50% + 0.5px), transparent 0 calc(75% - 0.5px), rgba(8, 5, 14, 0.5) 0 calc(75% + 0.5px), transparent 0),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.05) 42%, rgba(0, 0, 0, 0) 43%, rgba(0, 0, 0, 0.28));
 }
 .bar span {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  font-size: 13px; letter-spacing: 0.14em; color: #f0e8d8; text-shadow: 0 1px 2px rgba(0,0,0,0.95);
+  z-index: 1; font-size: 13px; letter-spacing: 0.14em; color: #fbf3e2; text-shadow: 0 1px 2px rgba(0,0,0,0.95), 0 0 4px rgba(0,0,0,0.7);
 }
 #hp-fill {
-  height: 100%; width: 100%; background: linear-gradient(180deg, #d05648, #9c2a24);
-  box-shadow: 0 0 10px rgba(200, 60, 40, 0.5); transition: width 0.12s ease-out;
+  position: absolute; left: 2.5px; top: 1.5px; bottom: 1.5px; max-width: calc(100% - 5px); clip-path: var(--lancet);
+  background: linear-gradient(180deg, #e8604c, #b02a22 55%, #7c1614); transition: width 0.12s ease-out;
+}
+#hp-bite {
+  position: absolute; left: 2.5px; top: 1.5px; bottom: 1.5px; max-width: calc(100% - 5px); clip-path: var(--lancet);
+  background: #ffd9b0; transition: width 0.55s ease-in 0.22s;
 }
 #mana-fill {
-  height: 100%; width: 100%; background: linear-gradient(180deg, #58a0e8, #2a56b0);
-  box-shadow: 0 0 10px rgba(60, 120, 220, 0.5); transition: width 0.12s ease-out;
+  position: absolute; left: 2.5px; top: 1.5px; bottom: 1.5px; max-width: calc(100% - 5px); clip-path: var(--lancet);
+  background: linear-gradient(180deg, #6cb6f4, #2f66c8 55%, #1c3c88); transition: width 0.12s ease-out;
 }
 .mana-bar.insufficient #mana-fill { animation: mana-flash 0.3s ease-out 2; }
 /* overdrawn well: the fill runs the other way, in debt-ember instead of arcane blue */
 .mana-bar.debt #mana-fill {
   background: linear-gradient(180deg, #e0602c, #7a1408);
-  box-shadow: 0 0 12px rgba(230, 90, 30, 0.55);
   animation: debt-pulse 1.4s ease-in-out infinite;
 }
-.mana-bar.debt { border-color: rgba(224, 96, 44, 0.75); }
+.mana-bar.debt { background: linear-gradient(180deg, #ffb08a, #d0562a 48%, #6a200c); }
 @keyframes debt-pulse { 0%, 100% { filter: brightness(0.85); } 50% { filter: brightness(1.3); } }
 @keyframes mana-flash { 0%, 100% { filter: none; } 50% { filter: brightness(2.4) saturate(0.4); } }
 
 #dash-row {
-  position: relative; margin-top: 8px; height: 10px; width: 160px;
-  background: rgba(8, 6, 12, 0.8); border: 1px solid rgba(216, 180, 106, 0.2); overflow: hidden;
+  position: relative; margin: 9px 0 0 9px; height: 5px; width: 168px;
+  background: rgba(8, 6, 12, 0.85); box-shadow: 0 0 0 1px rgba(216, 180, 106, 0.3);
 }
 #dash-row span {
-  position: absolute; right: -52px; top: -3px; font-size: 10px; letter-spacing: 0.2em; color: #8a7c60;
+  position: absolute; left: calc(100% + 12px); top: -4px; font-size: 10px; letter-spacing: 0.2em; color: #c4b48c;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
 }
 #dash-fill { height: 100%; width: 100%; background: #b8a880; transition: width 0.05s linear; }
 
@@ -292,16 +400,16 @@ html, body {
    be readable without looking away from the fight. */
 #ward-row {
   display: flex; align-items: center; gap: 8px; margin-top: 12px;
-  font-size: 11px; letter-spacing: 0.18em; color: #7a6f88;
+  font-size: 11px; letter-spacing: 0.18em; color: #b9aed0; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
   transition: color 0.15s, opacity 0.15s;
 }
-#ward-row.off { opacity: 0.55; }
+#ward-row.off { opacity: 0.8; }
 #ward-row .ward-key {
   width: 18px; height: 18px; line-height: 16px; text-align: center;
-  font-size: 12px; letter-spacing: 0; color: #9a8ac0;
+  font-size: 12px; letter-spacing: 0; color: #c8baf0; background: rgba(10, 7, 18, 0.7); border-radius: 3px;
   border: 1px solid rgba(160, 128, 255, 0.35);
 }
-#ward-row .ward-cost { color: #6f6480; letter-spacing: 0.1em; }
+#ward-row .ward-cost { color: #9d92b6; letter-spacing: 0.1em; }
 #ward-row.on {
   color: #d8c8ff; text-shadow: 0 0 10px rgba(160, 128, 255, 0.7);
   animation: ward-pulse 1s ease-in-out infinite;
@@ -318,16 +426,16 @@ html, body {
    the mage has in hand — because that is exactly what the reel is choosing. */
 #auto-row {
   display: flex; align-items: center; gap: 8px; margin-top: 8px;
-  font-size: 11px; letter-spacing: 0.18em; color: #7a7060;
+  font-size: 11px; letter-spacing: 0.18em; color: #c0b496; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
   transition: color 0.15s, opacity 0.15s;
 }
-#auto-row.off { opacity: 0.55; }
+#auto-row.off { opacity: 0.8; }
 #auto-row .auto-key {
   width: 18px; height: 18px; line-height: 16px; text-align: center;
-  font-size: 12px; letter-spacing: 0; color: #a89a70;
+  font-size: 12px; letter-spacing: 0; color: #dcc894; background: rgba(10, 7, 18, 0.7); border-radius: 3px;
   border: 1px solid rgba(216, 180, 106, 0.35);
 }
-#auto-row .auto-state { color: #6f6858; letter-spacing: 0.1em; }
+#auto-row .auto-state { color: #a39a80; letter-spacing: 0.1em; }
 #auto-row.on {
   color: #f0e0b0; text-shadow: 0 0 10px rgba(216, 180, 106, 0.7);
   animation: ward-pulse 1s ease-in-out infinite;
@@ -344,16 +452,16 @@ html, body {
    mana on knowing, and the two must never be read off each other. */
 #sense-row {
   display: flex; align-items: center; gap: 8px; margin-top: 8px;
-  font-size: 11px; letter-spacing: 0.18em; color: #6f8288;
+  font-size: 11px; letter-spacing: 0.18em; color: #a9c4c8; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
   transition: color 0.15s, opacity 0.15s;
 }
-#sense-row.off { opacity: 0.55; }
+#sense-row.off { opacity: 0.8; }
 #sense-row .sense-key {
   width: 18px; height: 18px; line-height: 16px; text-align: center;
-  font-size: 12px; letter-spacing: 0; color: #7fb8b4;
+  font-size: 12px; letter-spacing: 0; color: #8fd8d2; background: rgba(10, 7, 18, 0.7); border-radius: 3px;
   border: 1px solid rgba(64, 216, 208, 0.35);
 }
-#sense-row .sense-cost { color: #64787c; letter-spacing: 0.1em; }
+#sense-row .sense-cost { color: #8fa9ac; letter-spacing: 0.1em; }
 #sense-row.on {
   color: #c8fbf6; text-shadow: 0 0 10px rgba(64, 216, 208, 0.7);
   animation: ward-pulse 1s ease-in-out infinite;   /* reuse, don't duplicate */
@@ -364,26 +472,81 @@ html, body {
 }
 #sense-row.on .sense-cost { color: #7fe8e0; }
 
-/* Seven slots now, so the row tightens rather than growing: same footprint. */
-#spell-slots { position: absolute; right: 34px; bottom: 30px; display: flex; gap: 10px; }
+/* Slow Time readout. The fourth row of the same column, in the one thing the
+   other three left: no colour. The ward is violet because it spends mana on
+   damage, the reel gold because it is holding a weapon, the sense cyan because
+   it is spending mana on knowing — this spends mana on the arena's clock, and a
+   near-colourless silver is what is left over that none of the three can be
+   misread as. It is also the only row here that is ever display:none, because
+   it is the only one that has to be learned first. */
+#slow-row {
+  display: flex; align-items: center; gap: 8px; margin-top: 8px;
+  font-size: 11px; letter-spacing: 0.18em; color: #b8bdca; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+  transition: color 0.15s, opacity 0.15s;
+}
+#slow-row.hidden { display: none; }
+#slow-row.off { opacity: 0.8; }
+#slow-row .slow-key {
+  width: 18px; height: 18px; line-height: 16px; text-align: center;
+  font-size: 12px; letter-spacing: 0; color: #cbd4e6; background: rgba(10, 7, 18, 0.7); border-radius: 3px;
+  border: 1px solid rgba(190, 205, 235, 0.35);
+}
+#slow-row .slow-cost { color: #9ba0ae; letter-spacing: 0.1em; }
+#slow-row.on {
+  color: #eef2fa; text-shadow: 0 0 10px rgba(190, 210, 255, 0.7);
+  /* Half the speed of the other three, and that is the joke landing rather than
+     an oversight: the row that slows the arena breathes slower than its
+     neighbours. Its own keyframes because ward-pulse is 1s everywhere else. */
+  animation: slow-pulse 2s ease-in-out infinite;
+}
+#slow-row.on .slow-key {
+  color: #ffffff; border-color: rgba(225, 235, 255, 0.9);
+  box-shadow: 0 0 10px rgba(190, 210, 255, 0.55);
+}
+#slow-row.on .slow-cost { color: #c4d2ee; }
+@keyframes slow-pulse { 0%, 100% { opacity: 0.86; } 50% { opacity: 1; } }
+
+/* Eight slots now, and the row tightens again rather than growing: 8 x 74 + 7 x 8
+   is 648px, the same footprint seven 84s and six 10s occupied. The bottom-right
+   corner of the screen is a fixed budget — a book that widened every time it
+   gained a spell would eventually run into the kill counter. */
+#spell-slots { position: absolute; right: 34px; bottom: 28px; display: flex; gap: 8px; }
+#spell-slots::before {
+  content: ''; position: absolute; inset: -40px -60px -34px -70px; z-index: -1;
+  background: radial-gradient(ellipse at 58% 58%, rgba(6, 4, 12, 0.62), rgba(6, 4, 12, 0.3) 50%, rgba(6, 4, 12, 0) 72%);
+}
 .slot {
-  position: relative; width: 84px; height: 104px; text-align: center;
-  background: var(--panel); border: 1px solid var(--panel-border); padding-top: 10px;
-  transition: border-color 0.12s, box-shadow 0.12s;
+  position: relative; width: 74px; height: 106px; text-align: center; padding-top: 19px;
+  background: radial-gradient(ellipse 70% 52% at 50% 40%, rgba(58, 42, 88, 0.82), rgba(11, 7, 19, 0.92));
+  border: 1px solid rgba(216, 180, 106, 0.42); border-radius: 37px 37px 3px 3px / 46px 46px 3px 3px;
+  box-shadow: inset 0 0 0 2.5px rgba(8, 5, 14, 0.9), inset 0 0 0 3.5px rgba(216, 180, 106, 0.16);
+  transition: border-color 0.12s, box-shadow 0.12s, transform 0.16s ease-out;
 }
+/* The book while a descent holds it shut. Not `locked` — these are spells the
+   mage owns and cannot reach, which is a different fact and gets a different
+   look: greyed and desaturated rather than dimmed. */
+#spell-slots.sealed .slot { opacity: 0.3; filter: grayscale(0.85); }
 .slot.selected {
-  border-color: var(--gold);
-  box-shadow: 0 0 16px rgba(216, 180, 106, 0.45), inset 0 0 12px rgba(216, 180, 106, 0.12);
+  border-color: #f0cd86; transform: translateY(-7px);
+  box-shadow: 0 0 20px rgba(232, 186, 100, 0.5), inset 0 0 0 2.5px rgba(8, 5, 14, 0.9), inset 0 0 0 3.5px rgba(240, 205, 134, 0.5), inset 0 0 18px rgba(216, 180, 106, 0.2);
 }
-.slot.locked { opacity: 0.45; }
+.slot.locked { opacity: 0.62; }
 .slot-key {
-  position: absolute; top: 4px; left: 6px; font-size: 12px; color: #8a7c60;
-  border: 1px solid rgba(216, 180, 106, 0.3); width: 18px; height: 18px; line-height: 16px;
+  position: absolute; left: 50%; top: -11px; z-index: 2; width: 22px; height: 22px; margin-left: -11px; line-height: 22px;
+  font-size: 12px; color: #f3d9a2; background: linear-gradient(180deg, #e8c47e, #8c5c20); clip-path: var(--lozenge);
 }
-.slot-icon { font-size: 34px; margin-top: 6px; filter: drop-shadow(0 0 8px rgba(255, 170, 80, 0.5)); }
-.slot-name { font-size: 11px; letter-spacing: 0.06em; color: #cfc0a0; margin-top: 4px; }
-.slot-cost { font-size: 11px; color: #6a9ae0; margin-top: 2px; }
-.slot.free .slot-cost { color: #b49ad8; }
+.slot-key::before { content: ''; position: absolute; inset: 1.6px; z-index: -1; background: #150e20; clip-path: var(--lozenge); }
+.slot-icon { width: 40px; height: 40px; margin: 0 auto; }
+.slot-icon .glyph { filter: drop-shadow(0 0 5px rgba(var(--glow), 0.6)); }
+.slot.locked .slot-icon { width: 30px; height: 30px; margin: 5px auto; }
+/* Names are the one thing that will not fit in 74px at every length ("Meteor
+   Storm", "Staff Strike"), so they wrap-guard rather than overflow the panel. */
+.slot-name {
+  font-size: 10px; letter-spacing: 0.02em; color: #e4d6b8; margin-top: 7px;
+  padding: 0 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.slot-cost { font-size: 10px; color: #86b4f2; margin-top: 2px; }
+.slot.free .slot-cost { color: #c4aee4; }
 /* the staff standing in for a spell the mage can no longer pay for */
 .slot.standin { border-color: #b49ad8; animation: standin-pulse 1.1s ease-in-out infinite; }
 @keyframes standin-pulse {
@@ -411,7 +574,7 @@ html, body {
   text-shadow: 0 0 12px rgba(74, 156, 255, 0.9), 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 #charge-track {
-  height: 8px; background: rgba(8, 14, 32, 0.8);
+  height: 10px; clip-path: var(--lancet); background: rgba(8, 14, 32, 0.8);
   border: 1px solid rgba(120, 180, 255, 0.45); overflow: hidden;
 }
 #charge-fill {
@@ -424,6 +587,40 @@ html, body {
 @keyframes charge-flare {
   from { box-shadow: 0 0 14px rgba(90, 170, 255, 0.9); }
   to { box-shadow: 0 0 30px rgba(200, 234, 255, 1); }
+}
+
+/* Demon Form's countdown. Same geometry as the charge meter and sat a little
+   above it — they can never be on screen together (the descent seals the book,
+   and a gather is cancelled the instant one starts), but stacking them rather
+   than overlapping them means that if that ever stops being true the HUD
+   degrades into two readable rows instead of one unreadable one. */
+#demon-meter {
+  position: absolute; left: 50%; top: 62%; transform: translateX(-50%);
+  width: 280px; text-align: center; pointer-events: none;
+}
+#demon-label {
+  font-size: 13px; letter-spacing: 0.32em; color: #cfd8ff; margin-bottom: 6px;
+  text-shadow: 0 0 12px rgba(140, 165, 255, 0.9), 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+#demon-track {
+  height: 10px; clip-path: var(--lancet); background: rgba(6, 5, 14, 0.85);
+  border: 1px solid rgba(143, 166, 255, 0.45); overflow: hidden;
+}
+/* Right-anchored, because this one EMPTIES. A left-anchored bar draining looks
+   identical to a left-anchored bar filling until you watch it for a second. */
+/* Out of the black and into the cold, so the bar itself is the body: near-black
+   at the far end, the souls' periwinkle at the edge that is draining away. */
+#demon-fill {
+  height: 100%; width: 100%; margin-left: auto;
+  background: linear-gradient(90deg, #0a0816, #8fa6ff);
+  box-shadow: 0 0 14px rgba(143, 166, 255, 0.85);
+}
+/* The last three seconds are the one place the ember in the hood gets out. */
+#demon-meter.imminent #demon-label { color: #ffd6cc; text-shadow: 0 0 14px rgba(255, 70, 40, 0.9); }
+#demon-meter.imminent #demon-fill { animation: demon-flare 0.24s ease-in-out infinite alternate; }
+@keyframes demon-flare {
+  from { box-shadow: 0 0 14px rgba(143, 166, 255, 0.85); }
+  to { box-shadow: 0 0 30px rgba(255, 90, 55, 0.95); }
 }
 
 /* the slot the sun is being built in */
@@ -445,18 +642,44 @@ html, body {
   0%, 100% { box-shadow: 0 0 10px rgba(255, 74, 58, 0.25), inset 0 0 10px rgba(255, 74, 58, 0.08); border-color: #7a3428; }
   50% { box-shadow: 0 0 26px rgba(255, 74, 58, 0.8), inset 0 0 18px rgba(255, 74, 58, 0.3); border-color: #ff6a52; }
 }
-.slot-cd {
-  position: absolute; left: 0; bottom: 0; width: 100%; height: 0%;
-  background: rgba(20, 16, 30, 0.75); pointer-events: none;
+/* Demon Form's slot. Running: the souls' cold periwinkle, NOT the crimson the
+   blade uses — Onikiri is fire and steel, this is the opposite of both, and two
+   clocks in the same red would read as the same thing. Spent: the scar — a slot
+   that is neither locked nor available, and has to look like neither. */
+.slot.descending {
+  border-color: #8fa6ff;
+  box-shadow: 0 0 20px rgba(143, 166, 255, 0.5), inset 0 0 16px rgba(60, 70, 140, 0.28);
+  animation: descending-pulse 0.85s ease-in-out infinite;
 }
+@keyframes descending-pulse {
+  0%, 100% { box-shadow: 0 0 12px rgba(143, 166, 255, 0.32), inset 0 0 12px rgba(40, 46, 100, 0.2); }
+  50% { box-shadow: 0 0 30px rgba(190, 205, 255, 0.85), inset 0 0 22px rgba(70, 82, 160, 0.4); }
+}
+.slot.descending .slot-cost { color: #cfd8ff; }
+.slot.spent { opacity: 0.5; border-color: #4a3040; }
+.slot.spent .slot-icon { filter: grayscale(1) brightness(0.6); }
+.slot.spent .slot-cost { color: #8a6a76; letter-spacing: 0.18em; }
+.slot.spent .slot-name { color: #7a6a74; }
+
+.slot-cd {
+  position: absolute; inset: 0; border-radius: inherit; clip-path: inset(100% 0 0 0); pointer-events: none;
+  background: linear-gradient(180deg, rgba(28, 20, 44, 0.82), rgba(10, 7, 18, 0.86));
+}
+
+/* recovered: one ring of light, and only for a spell worth waiting for */
+.slot::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; border: 2px solid #ffe9b0; opacity: 0; pointer-events: none; }
+.slot.ready::after { animation: slot-ready 0.55s ease-out; }
+@keyframes slot-ready { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.22); } }
 
 /* ---------- Banner & toast ---------- */
 #banner {
   position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%);
-  font-size: 64px; letter-spacing: 0.4em; color: var(--gold); white-space: nowrap;
-  text-shadow: 0 0 30px rgba(216, 140, 60, 0.6), 0 0 80px rgba(150, 50, 200, 0.4);
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  font-size: 62px; letter-spacing: 0.4em; text-indent: 0.4em; color: #f3d59a; white-space: nowrap;
+  text-shadow: 0 0 34px rgba(230, 150, 60, 0.65), 0 0 90px rgba(150, 50, 200, 0.45), 0 3px 8px rgba(0, 0, 0, 0.7);
   opacity: 0; pointer-events: none;
 }
+#banner::before, #banner::after { content: ''; width: 100%; height: 1px; background: linear-gradient(90deg, transparent 4%, var(--gold), transparent 96%); }
 #banner.show { animation: banner-in 2.4s ease-out; }
 @keyframes banner-in {
   0% { opacity: 0; transform: translate(-50%, -50%) scale(1.25); }
@@ -466,12 +689,16 @@ html, body {
 }
 
 #toast {
-  position: absolute; left: 50%; bottom: 160px; transform: translateX(-50%);
-  font-size: 17px; letter-spacing: 0.14em; color: #cfe4ff;
-  text-shadow: 0 0 12px rgba(120, 180, 255, 0.6), 0 1px 3px rgba(0,0,0,0.9);
+  position: absolute; left: 50%; bottom: 168px; transform: translateX(-50%); padding: 9px 74px; white-space: nowrap;
+  font-size: 17px; letter-spacing: 0.1em; color: #ece4f6; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+  background: linear-gradient(90deg, rgba(10, 6, 18, 0), rgba(10, 6, 18, 0.8) 22%, rgba(10, 6, 18, 0.8) 78%, rgba(10, 6, 18, 0));
   opacity: 0; pointer-events: none;
 }
+@media (max-width: 1400px) { #toast { bottom: 222px; } }   /* no room beside the bars: go over them */
+#toast .glyph { display: inline-block; width: 1.5em; height: 1.5em; margin: -0.3em 0.5em -0.1em 0; vertical-align: -0.28em; }
 #toast.show { animation: toast-in 2.2s ease-out; }
+/* a screen has the floor: nothing shouts through it from behind */
+#hud:has(~ .screen:not(.hidden)) :is(#banner, #toast) { visibility: hidden; }
 @keyframes toast-in {
   0% { opacity: 0; transform: translateX(-50%) translateY(10px); }
   15% { opacity: 1; transform: translateX(-50%) translateY(0); }
@@ -483,9 +710,9 @@ html, body {
 .screen input { pointer-events: auto; }
 
 /* ---------- Settings ---------- */
-.settings-rows { margin: 26px auto 8px; max-width: 460px; text-align: left; }
+.settings-rows { margin: 22px auto 8px; max-width: 560px; text-align: left; }
 .settings-row {
-  display: grid; grid-template-columns: 170px 1fr 64px; align-items: center;
+  display: grid; grid-template-columns: 180px 1fr 72px; align-items: center;
   gap: 14px; padding: 11px 4px; cursor: pointer;
   border-bottom: 1px solid rgba(216, 180, 106, 0.12);
 }
@@ -497,7 +724,7 @@ html, body {
 .settings-row input[type="checkbox"] {
   width: 18px; height: 18px; accent-color: var(--gold); cursor: pointer; justify-self: start;
 }
-.settings-hint { margin-top: 14px; color: #7a7090; font-size: 13px; letter-spacing: 0.06em; }
+.settings-hint { margin: 14px auto 0; max-width: 560px; color: #968cab; font-size: 13px; letter-spacing: 0.04em; line-height: 1.5; }
 
 /* ---------- Settings: scrollable inner (the music library grows) ---------- */
 .settings-inner {
@@ -508,7 +735,7 @@ html, body {
 .settings-inner::-webkit-scrollbar-thumb { background: var(--gold-dim); border-radius: 4px; }
 
 .settings-head {
-  margin: 26px auto 0; max-width: 460px; text-align: left;
+  margin: 26px auto 0; max-width: 560px; text-align: left;
   color: var(--gold); font-size: 15px; font-weight: 400; letter-spacing: 0.24em;
   border-bottom: 1px solid rgba(216, 180, 106, 0.3); padding-bottom: 6px;
 }
@@ -521,7 +748,7 @@ html, body {
 .screen select { pointer-events: auto; }
 
 /* ---------- Music library ---------- */
-.music-panel { margin: 14px auto 0; max-width: 460px; text-align: left; }
+.music-panel { margin: 14px auto 0; max-width: 560px; text-align: left; }
 
 .music-bar {
   display: flex; align-items: center; gap: 12px; padding: 9px 10px;

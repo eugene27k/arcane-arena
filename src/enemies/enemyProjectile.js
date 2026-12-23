@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { segmentHitsSphere } from '../core/mathUtils.js';
-import { makeRadialGlowTexture } from '../fx/textures.js';
+import { KIND } from '../fx/vfxShader.js';
+import { randRange, segmentHitsSphere } from '../core/mathUtils.js';
 
-let sharedGlowTex = null;
+const _drift = new THREE.Vector3();
 
 // Shadow bolt fired by Flying Demons.
 export class EnemyProjectile {
@@ -15,18 +15,7 @@ export class EnemyProjectile {
     this.life = 5;
     this.alive = true;
 
-    if (!sharedGlowTex) sharedGlowTex = makeRadialGlowTexture('rgba(230,140,255,1)', 'rgba(120,20,180,0)');
-    this.mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(radius, 8, 6),
-      new THREE.MeshBasicMaterial({ color: 0xe090ff })
-    );
-    this.mesh.position.copy(pos);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: sharedGlowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true,
-    }));
-    glow.scale.setScalar(1.1);
-    this.mesh.add(glow);
-    game.scene.add(this.mesh);
+    this.body = game.particles.mark(KIND.orb, { pos, color: 0xb040ff, hot: 1.4, size: radius * 2.6 });
     this._trailAcc = 0;
   }
 
@@ -62,16 +51,15 @@ export class EnemyProjectile {
     }
 
     this.pos.copy(to);
-    this.mesh.position.copy(this.pos);
+    this.body.at(this.pos);
 
     this._trailAcc += dt;
     while (this._trailAcc > 0.03) {
       this._trailAcc -= 0.03;
-      this.game.fx.particles.spawn({
-        pos: this.pos, life: 0.3,
-        vel: new THREE.Vector3(0, 0, 0),
-        size: 0.28, sizeEnd: 0.04,
-        color: 0xc070ff, colorEnd: 0x300a50, drag: 1,
+      this.game.particles.spawn({
+        kind: KIND.flame, pos: this.pos, life: randRange(0.25, 0.4), color: 0x9a30ff,
+        vel: _drift.set(randRange(-0.4, 0.4), randRange(-0.3, 0.6), randRange(-0.4, 0.4)),
+        size: 0.32, sizeEnd: 0.14, drag: 1,
       });
     }
   }
@@ -79,8 +67,6 @@ export class EnemyProjectile {
   dispose() {
     if (!this.alive) return;
     this.alive = false;
-    this.game.scene.remove(this.mesh);
-    this.mesh.geometry.dispose();
-    this.mesh.material.dispose();
+    this.body.free();
   }
 }

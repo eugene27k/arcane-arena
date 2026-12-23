@@ -18,10 +18,25 @@
       <div id="charge-label">MEGA BLAST</div>
       <div id="charge-track"><div id="charge-fill"></div></div>
     </div>
+    <!-- Demon Form: the descent doesn't bill by the second, so there is no bar
+         in the corner draining to feel it going. This is that bar. It borrows
+         the charge meter's whole grammar deliberately — the player has already
+         learned that a track under the crosshair means "a thing you are
+         committed to is running out of time" — and empties instead of filling. -->
+    <div id="demon-meter" class="hidden">
+      <div id="demon-label">DEMON FORM</div>
+      <div id="demon-track"><div id="demon-fill"></div></div>
+    </div>
 
     <div id="vignette-damage"></div>
     <div id="vignette-lowhp"></div>
     <div id="vignette-heal"></div>
+    <!-- Slow Time: the frame goes cold and still at the edges while the arena
+         is running at a third speed. Nothing else in the HUD says so — the
+         demons themselves are the readout, and this is what makes the first
+         half-second of it legible before they have moved far enough to be. -->
+    <div id="vignette-slow"></div>
+    <div id="vignette-demon"></div>
     <!-- Sense Mode: one needle, one radius inside the damage ring -->
     <div id="sense-indicator" class="hidden">
       <div id="sense-arrow"><span class="sense-tip"></span><span class="sense-tail"></span></div>
@@ -58,6 +73,15 @@
         <span class="sense-key">C</span>
         <span class="sense-name">SENSE</span>
         <span class="sense-cost">3 / s</span>
+      </div>
+      <!-- Slow Time is the only row here that has to be earned, so it is not
+           shown at all until it is: this column is what is currently live, and
+           the spell slots below are already where the book advertises what the
+           mage does not have yet. -->
+      <div id="slow-row" class="off hidden">
+        <span class="slow-key">Z</span>
+        <span class="slow-name">SLOW TIME</span>
+        <span class="slow-cost">20 / s</span>
       </div>
     </div>
 
@@ -111,6 +135,13 @@
         <div class="slot-cost"></div>
         <div class="slot-cd"></div>
       </div>
+      <div class="slot locked" id="slot-8">
+        <div class="slot-key">8</div>
+        <div class="slot-icon">🔒</div>
+        <div class="slot-name">Locked</div>
+        <div class="slot-cost"></div>
+        <div class="slot-cd"></div>
+      </div>
     </div>
 
     <div id="banner"></div>
@@ -135,7 +166,7 @@
         <span><b>R</b> Mana Shield <i>(costs mana each second)</i></span>
         <span><b>X</b> Auto Weapon <i>(the book draws every shot, heaviest first)</i></span>
         <span><b>C</b> Sense <i>(a needle to the nearest demon, through stone — costs mana each second)</i></span>
-        <span><b>1 – 7</b> Spells</span><span><b>Esc</b> Pause</span>
+        <span><b>1 – 8</b> Spells</span><span><b>Esc</b> Pause</span>
       </div>
     </div>
   </div>
@@ -204,9 +235,9 @@
         <label class="settings-row">
           <span>Quality</span>
           <select id="set-quality">
-            <option value="low">Low — bloom only, no atmosphere</option>
-            <option value="medium">Medium — full atmosphere (recommended)</option>
-            <option value="high">High — adds ambient occlusion, sharper</option>
+            <option value="low">Low — softer, thinner fog</option>
+            <option value="medium">Medium — recommended</option>
+            <option value="high">High — sharpest, twice the cost</option>
           </select>
           <b id="set-quality-val"></b>
         </label>

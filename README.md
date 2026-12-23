@@ -99,10 +99,11 @@ generator is the source and the artefact is build output.
 | Mana Shield (toggle) | R (on/off — costs mana every second it is up) |
 | Auto Weapon (toggle) | X (the book draws each shot; picking a slot by hand turns it off) |
 | Sense (toggle) | C (a needle to the nearest demon, through stone — costs mana every second) |
+| Slow Time (toggle) | Z (the hall drops to a third speed, you to a half — costs mana every second; unlocked from wave 4) |
 | Jump / Double / Triple jump | Space (tap again in mid-air — air jumps cost mana) |
 | Sprint | Shift |
 | Dash (i-frames) | Ctrl or Q |
-| Spell 1 – 7 | 1 / 2 / 3 / 4 / 5 / 6 / 7 (or mouse wheel) |
+| Spell 1 – 8 | 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 (or mouse wheel) |
 | Mute | M |
 | Pause | Esc |
 
@@ -168,8 +169,10 @@ The book fills as the run goes: **Fireball** (slot 1), unlockable **Lightning**
 (slot 2), **Frost Nova** (slot 3, offered from wave 4) — an instant, self-centered burst
 that barely scratches but chills every demon in 6 m to half speed for 3 seconds.
 It's the panic button when the swarm closes in; no aiming, 5 s cooldown.
-**Wyrmlance** (slot 7, offered from wave 5) rounds the book out: a thrown pair
-of braided bolts that pierce a line and spread nowhere at all.
+**Wyrmlance** (slot 7, offered from wave 5) rounds the book out: a thrown pair of
+spiral rays that scissor open and shut as they pierce a line, each blade
+cutting a beat after the last. **Demon Form** (slot 8, offered from wave 8) ends
+it: the one spell a run may cast *once*.
 
 **Lightning** (slot 2) is a Quake 3 lightning gun. There is no cast rhythm and
 no projectile: hold the button and a continuous shaft of electricity connects
@@ -257,6 +260,72 @@ way — is the only thing that closes it besides pressing C again. Closing it
 leaves the last bearing you paid for hanging for a beat, going cold, rather than
 blinking out.
 
+**Slow Time** (toggled with **Z**, offered by the upgrade pool from wave 4) is
+the third of the toggles and the only one that has to be earned. The mage turns
+the hourglass and the room comes apart into **three clocks**: the hall drops to
+**a third** speed, the mage to **a half**, and the camera they aim with does not
+drop at all.
+
+That middle number is the whole design. This is bullet time, not a freeze — you
+really are in slow motion. Your robes drag, a dash takes twice as long to cross
+the same ground, a fireball's recovery is twice the wait. But the demons are
+dragging harder, so **relative to them you move and cast at 3/2 speed**, and
+your aim never slowed down for a frame. You gave up half your own speed to take
+two thirds of theirs.
+
+Measured in the arena, against a wave-5 grunt:
+
+| | mage | fastest demon | mage ÷ demon |
+|---|---|---|---|
+| hourglass upright | 6.4 m/s | 7.11 m/s | **0.90** — it outruns you |
+| hourglass turned | 3.2 m/s | 2.21 m/s | **1.45** — you outrun it |
+
+Nothing is damaged, nothing is chilled and nothing is stunned. The rule that
+keeps it honest is stated once, in `updateGameplay`, and no call site is allowed
+to have a second opinion about it:
+
+> the **arena** — demons, their bolts, the portals they arrive through — runs on
+> `worldDt`, a third speed; the **mage** — their body, every cooldown, spells
+> already in flight, loot on the floor, the ward, the sense — runs on `mageDt`,
+> half speed; the **lens** — mouse look, the camera arm, trauma, FOV, the HUD,
+> and the wave's own countdowns and dispensers — runs on real `dt` and never
+> slows.
+
+The third clock is why it reads as a power rather than as lag. Aim, framing and
+readability belong to the player, not to the mage, and the moment they drag the
+whole thing feels like the game stuttering. Loot is on the mage's side of the
+line deliberately: an essence orb is yours, not the arena's, and at a third
+speed it would crawl into your hand over most of a second.
+
+Because the mage's rhythm slows with the mage, the trades the other abilities
+offer are unchanged: the ward bites half as often per real second and is billed
+half as often for it, the beam ticks and drains at half rate, and Onikiri's
+binding spends itself half as fast. Only the gap against the demons moves.
+
+The rent, by contrast, is charged in **real** seconds — an ability that bends
+every clock in the room must not be billed by one of the clocks it bends, or it
+would quietly cost a half or a third of the price below.
+
+It costs **20 mana** the instant it turns and **20 more every second** it stays
+turned — four times the ward, and the most expensive thing in the book that
+bills by the second. That is not an accident of tuning: it does everything the
+ward does and everything the sense does and more, all at once, so a price either
+of them could live with would end the argument about what to hold. A full well
+is **five seconds**, and a mage who keeps casting through it gets under four —
+the halved cast rhythm is its own small discount on the ammunition, which is
+part of why the held time itself has to be expensive. There is no cooldown and no
+timer: it stays turned until you press Z again, or until the well can't cover
+the next second and the hourglass turns back on its own, with a toast. *Patient
+Hourglass* (‑20% drain, up to three times) is the only card that touches it, and
+it buys duration rather than depth — the arena never runs slower than a third,
+whatever a run stacks.
+
+While it is turned, the frame goes cold and still at the corners. The wash is
+deliberately faint and reaches nothing across the middle two thirds of the
+screen: the demons themselves are the real readout, and something you would wear
+for five seconds at the exact moment you most need to see cannot be allowed to
+be the loudest thing on it.
+
 **Mega Blast** (slot 6, offered from wave 6) is the slow ultimate: a sun of cold
 blue fire the mage builds by hand for **five full seconds** before throwing it.
 Pressing cast spends the mana immediately and starts the gather — both arms come
@@ -302,37 +371,112 @@ Casting it twice from a full pool is exactly the trade it is built around: one
 wave cleared, then twenty seconds with a stick.
 
 **Wyrmlance** (slot 7, offered from wave 5) is the book's only line weapon, and
-the only one you *throw* rather than aim-and-hold. One press launches a heavy
-**pair** of emerald bolts that braid around each other in a double helix as they
-fly — 50 m/s, seven metres of braid in the air at once, 45 m of reach, 17 mana a
-throw on a 0.85 s rhythm. They drill through every demon on the line and weaken
-for nothing: the tenth takes exactly what the first took.
+the only one you *throw* rather than aim-and-hold. One press launches a **pair**
+of emerald rays that spiral around a shared axis and **scissor** as they fly —
+swinging apart to a full span, closing back through each other, and rotating the
+whole time. Seven metres of shear in the air at once, three crossings visible
+along it, 50 m/s, 45 m of reach, 17 mana on a 0.85 s rhythm. They drill through
+every demon on the line and weaken for nothing: the tenth takes what the first
+took.
 
-Two bands decide what a throw is worth. A demon the line runs **through** is in
-the core, and every strand sinks into it as its own separate hit — two fangs,
-two flashes, two markers a frame apart, 96 damage in one press. One the braid
-only **brushes** takes a single thin graze worth a third of that. Anything
-further out takes nothing whatsoever, at full price. Nothing else in the book
-can spend a whole cast and deal literally zero, and that risk is what buys it
-the heaviest single chunk in the game outside the two ultimates.
+Because the blades sweep every radius out to their span rather than orbiting at
+one fixed distance, the whole envelope is genuinely cut. A demon the axis runs
+**through** is caught between them — and the two blades do **not** land together.
+The rays fly as a pair and cross, but each one bites as it comes round: one cut
+of **52**, then eighty milliseconds later a second cut of **52**, each with its
+own flare, its own marker and its own thud. That beat is the difference between
+a shear and a weapon that fires two shots at once, and it is why the pair is
+something you hear rather than something you read in a number. One demon out in
+the swing takes a single full-blade cut of 52 instead. Past the shear's reach it
+takes nothing at all, at full price — nothing else in the book can spend a whole
+cast and deal literally zero.
 
-"Zero area of effect" is a measured promise rather than a flavour note: the
-outermost point the spell can touch sits at 1.17 m, which is narrower than the
-1.35 m the grunts keep between each other. A dead-centre hit provably cannot
-spill onto the demon standing beside it, no upgrade widens that corridor, and a
-unit test asserts the inequality still holds after every card in the family is
-stacked to its cap. What Widening Coil grows is the *full-damage* band inside
-that fixed corridor — forgiveness without area.
+The bolt outlives its own flight for as long as it still owes a cut, so a demon
+cored on the very last frame of a run still gets its second blade.
 
-The aim is honest, which for this weapon is a mechanic and not a detail. Every
-other spell here fires from the mage's hands toward whatever the crosshair
-covers; because the hands sit below and beside the camera, that line runs about
-0.4 m off the crosshair at mid range. Fireball hides it inside a 3.4 m blast. A
-0.56 m core band cannot, so Wyrmlance's axis *is* the crosshair ray, and the
-strands are drawn winding out of the two palms onto it over the first couple of
-metres. What the crosshair covers is what the braid runs through, at every
-distance — the only thing between you and a centred hit is your own aim and the
-0.3 s of travel time a moving demon can step out of.
+The shear reaches 1.41 m from the axis. That is a deliberate 6 cm past the 1.35 m
+the grunts keep between each other, so a dead-centre hit can clip the shoulder of
+the demon beside it — the weapon covers real space now rather than a hairline.
+What it must never do is reach the demon two along, and no upgrade widens it by
+so much as a millimetre: the span is authored, never earned. Widening Coil grows
+the *full-damage* core inside that fixed reach, buying forgiveness rather than
+area.
+
+The aim is honest, which for this weapon is a mechanic and not a detail. Note
+that `cameraRig.forward` is **not** the crosshair ray — the rig parks the camera
+at a shoulder offset and then looks at the un-shouldered pivot, so the two
+diverge by an angle that costs 0.85 m at 8 m and 2.62 m at 36 m. Every other
+spell hides that inside a blast radius or an acquisition cone. Wyrmlance builds
+its axis from the camera's actual optical direction and projects the mage's hands
+onto it, so what the crosshair covers is what the shear runs through at every
+distance; the rays are still *drawn* winding out of the two palms. The only
+things between you and a centred hit are your own aim and the 0.3 s of travel a
+moving demon can step out of.
+
+## Demon Form
+
+**Demon Form** (slot 8, offered from wave 8) is the only spell in the book a run
+may cast **once**. It costs **90 mana** — nine tenths of a starting well, the
+most expensive single press in the game, and unlike Meteor Storm it cannot be
+cast on credit. What you buy is sixteen seconds of being something else.
+
+The wizard goes out. What stands there is a **black soul** — and it is black, not
+red. The arena burns orange and every demon in it is red-brown under a hot rim,
+so a hot rim on your own body would just make you one more imp in the room. The
+shroud is near-black and its edge light is the same wan periwinkle as the souls
+it throws; the only warm thing anywhere on it is two coals in an empty hood.
+
+It does not walk. There are no legs — the shroud narrows to a torn point and
+everything below the waist is shreds — and the whole thing hangs clear of the
+stone, drifting. And it is never still: there is a tremor on it every frame, the
+arms are held out and clawing rather than hanging, the shreds whip instead of
+swaying, and all of that doubles through a throw. The rage is carried by motion,
+which is the other half of why none of it needed to be red.
+
+The hitbox does not change and neither does how you move — the same walk,
+sprint, dash and triple jump, the same 1.8 m capsule — so nothing about the arena
+behaves differently while you wear it.
+
+What changes is the whole book. Every spell in it is **sealed** for the duration:
+no fireball, no beam, no nova, no storm, no staff. The slots grey out. Both
+attack binds — the cast button *and* **RMB / V** — do exactly one thing, which is
+throw **souls**: a pair of pale wisps torn off the claws every 0.3 s, 22 damage
+each, and they are free. The descent was paid for in one lump; a demon that ran
+out of souls would be charging you twice for the same spell.
+
+Souls **hunt**. Each one leaves the hand fanned off your aim, holds that
+direction for a tenth of a second so the pair reads as two things rather than
+one, and then bends onto a demon at 6 rad/s — fast enough to catch a grunt
+strafing at full speed. A volley spreads across *different* demons where there
+are different demons to take, so a pair does not both pile onto one grunt that
+dies to the first. If a soul's mark dies under it, it turns and finds the next
+thing breathing rather than sailing off into the dark. And they pass through
+stone: a soul is a dead thing looking for a living one, and the pillar in between
+is not its problem. That is the power, and it is bounded by their 3.5 s life.
+
+They are still *yours* to aim. Targets are scored hard on what the crosshair is
+covering, so the volley goes where you look; what is behind you is eligible only
+once the front is clear.
+
+A countdown under the crosshair empties for the whole sixteen seconds, the frame
+smothers to near-black at the edges — the opposite of the damage vignette, not a
+louder version of it — and it says so out loud with three seconds left. Then the
+hide comes off and the book is yours again — and the slot reads **SPENT** for the
+rest of the run. Dying in it ends it silently and the scar stays: one descent per
+run, and dying holding it does not buy you another. It is *not* cut short by a
+wave ending, though — it freezes with the sim across the upgrade screen like
+every other clock, so timing it into the end of a wave lets you open the next one
+still wearing it.
+
+The Auto Weapon reel will never draw it. A spell a run can cast once is the
+player's to spend at a moment they chose, and a reel that rolled it on its own
+initiative would take away the only decision the spell is made of.
+
+Two cards support it, and both stop being offered the instant it is spent —
+a card that improves a spell you can never cast again is a dead option, not a
+weak one. **Deeper Descent** (+25% duration, twice) and **Third Soul** (a third
+wisp on every throw, each biting for the same — half again the descent, for
+nothing).
 
 Upgrades: stat boosts (damage/radius/cost/speed, dash, HP, mana), behaviors
 (Twin Fireball, Chain Lightning), and synergies — **Burning Touch** (fireball
@@ -343,7 +487,7 @@ spreads a demon deeper into the pack), **Tempest Step** (dash discharges a nova)
 (the chill bites harder), **Shatter** (chilled demons take +25% damage from
 everything), **Focused Ritual** (a shorter Mega Blast gather), **Endless Barrage**
 (five more meteors a storm), **Arcane Overdraft** (debt repays twice as fast),
-**Serpent's Bite** / **Ophidian Thrift** / **Widening Coil** / **Rifling** (Wyrmlance damage, cost, full-damage band, launch speed), **Third Serpent** (a third head winds into the braid — each fang bites for 78%, but three land where two did), **Essence Overflow** (full-mana essence heals). Damaged enemies show
+**Serpent's Bite** / **Ophidian Thrift** / **Widening Coil** / **Rifling** (Wyrmlance damage, cost, full-damage band, launch speed), **Third Serpent** (a third head winds into the braid — each fang bites for 78%, but three land where two did), **Deeper Descent** / **Third Soul** (a longer Demon Form, a third soul a throw), **Essence Overflow** (full-mana essence heals). Damaged enemies show
 HP bars; hits flash a directional damage arc around the crosshair.
 
 ## Life relics
@@ -384,51 +528,74 @@ Glowing red rims mark **lethal abyss** breaches — falling in ends the run.
 
 ## Graphics
 
-Everything is generated at runtime — there are still no image files in the repo.
+Everything is generated at runtime — there are still no image, model or font
+files in the repo. The frame is fill-rate bound, so one rule decided the rest:
+work moves out of the pixel (into a bake, a vertex, a shared draw call) before
+anything is added to it.
 
-**Surfaces** (`src/fx/surfaces.js`) build a height field per material, then derive
-albedo, normal, roughness and AO from that one field, so a mortar joint is dark,
-dented, rough and occluded *consistently*. Four stone types (ashlar blockwork,
-floor flagstone, veined marble, broken rock) plus woven cloth and demon hide.
-Noise primitives — tileable value/ridged/Worley, blur, cavity AO, Sobel normals —
-live in `src/fx/noise.js`.
+**Light** (`src/world/lightVolume.js`). The torches, the lava, the stained-glass
+windows, the open roof and the sigil on the dais never move, so they are solved
+once, on the GPU, while the title loads: soft shadows, light spilling round the
+pillars, two bounces off the stone, all of it kept in three small 3D textures. A
+lit pixel reads them back with three fetches, whatever the number of sources.
+The distance field they were traced against is kept too. It is what lets a
+fireball in flight throw shadows off the columns it passes, what a puddle's
+reflection is traced through, and what darkens the corners. On top of the bake
+there is one shadow-mapped moon and a fixed rig of five moving lights; their
+*count* never changes, because three.js keys every lit shader to it (see
+`LightPool`).
 
-**Geometry** (`src/world/stoneGeometry.js`) turns each layout AABB into a
-chamfered box with triplanar UVs taken from *world* position, so a 55 m wall and
-a 0.4 m trim piece share texel density and the masonry runs continuously between
-neighbouring blocks. Per-vertex ambient occlusion is baked at load against a
-grid of the collider boxes, so inside corners and stair undersides stay dark
-even with screen-space AO off.
+**Stone** (`src/world/stoneMaterial.js`) is nine pixels in ten, so it has a
+shader of its own, written in world space: rain lying in the joints under the
+broken roof, puddles that mirror windows, torches and spells even when those are
+off screen, soot and moss spread over metres of wall, and floor that glows where
+it has cracked open over the abyss. Its maps (`src/fx/surfaces.js`) come from one
+height field per kind of stone, so a mortar joint is dark, dented, rough and
+occluded *consistently*.
 
-**Post** (`src/fx/postfx.js`): render → [GTAO] → bloom → ACES tonemap →
-grade (vignette, radial chromatic aberration, film grain, split-toning).
-Emissives use channel values above 1.0 so they cross the bloom threshold as real
-light rather than bright paint; explosions kick `post.punch()` for an extra beat.
+**Architecture** (`src/world/gothic.js`, `window.js`, `dressing.js`). The layout
+is still a list of boxes, and collision, navigation and the light bake all read
+that one list. What is drawn over it is masonry: clustered piers, pointed arches,
+a ribbed vault with its crown fallen in, and tracery whose shadow lands on the
+floor in the colours of the glass.
 
-This stage is entirely fill-rate bound, so the presets are budgeted in *pixels*
-rather than in features — each caps device pixel ratio and carries a `maxPixels`
-backstop so a large window or a 4K display can't quietly triple the cost. Two
-things dominate and are switched off by default: **MSAA on a half-float target
-costs ~70%**, and bloom does not need native resolution to look like bloom (it
-renders at half). Measured at a 1440×900 window on an M4 Air:
+**Bodies** (`src/fx/sculpt.js`). The mage and the demons are modelled in code as
+distance fields, meshed at load, weighted to their bones and drawn in one call
+each. The mage's cape is the one piece of cloth that is really simulated
+(`src/player/cape.js`): nobody animates it.
+
+**Magic** (`src/fx/vfxShader.js`, `particles.js`). Every flare, flame, puff of
+smoke, explosion, portal, scorch mark, blade trail and health bar is a quad of
+one material, sorted and drawn in one call. Lightning is one more
+(`ribbons.js`); relics, essence and ice are cut from one crystal (`crystal.js`).
+
+**Post** (`src/fx/postfx.js`): scene (HDR) → fog → bloom → tone curve and grade →
+FXAA and grain. The fog is real single scattering at a quarter of the
+resolution. Each ray asks the baked light what the air is catching along the way,
+so the shafts under the roof are cut to the shape of whatever stands in them.
+
+**Interface** (`src/ui/glyphs.js`, `logo.js`, `titleShot.js`). The configs name an
+icon by an emoji; the game shows an engraving drawn for it in code, so it looks
+the same on every system. The title screen is the arena itself, and starting a
+run walks the same camera round behind the mage.
+
+The presets are budgeted in *pixels* rather than in features: each caps the
+device pixel ratio and carries a `maxPixels` backstop, so a large window or a 4K
+display can't quietly triple the cost. Measured at a 1440×900 window on an M4 Air:
 
 | preset | | frame | |
 |---|---|---|---|
-| `low` | DPR 1, bloom only, no atmosphere | 2.5 ms | 393 fps |
-| `medium` *(default)* | DPR 1.25, ½-res bloom, full atmosphere | 4.6 ms | 215 fps |
-| `high` | DPR 1.5, adds GTAO | 14.2 ms | 71 fps |
+| `low` | DPR 1, thinner fog, no reflections or spell shadows | 2.0 ms | 490 fps |
+| `medium` *(default)* | DPR 1.25, reflections, shadows from the two brightest spells | 4.7 ms | 210 fps |
+| `high` | DPR 1.75, finer fog, longer reflections, shadows from every spell | 9.5 ms | 105 fps |
 
-For reference: no post at all is 2.4 ms, and geometry + materials are close to
-free — the arena is ~55k triangles in four draw calls.
+The heaviest moment of a fight, a meteor landing among demons, is 5.2 ms on
+`medium`. The hall is about 540k triangles in 44 draw calls; eleven demons in
+view and a spell in flight make it 67. No shader is compiled once the title is
+up: everything a run can show is drawn once, out of sight, while the menu loads
+(`_prewarmShaders` in `src/main.js`).
 
-**Atmosphere** (`src/fx/atmosphere.js`): moonlight shafts through every window,
-a volumetric cone under the oculus, GPU-animated dust motes and brazier embers,
-and scrolling ground fog. Characters get a Fresnel rim light
-(`src/fx/charMaterials.js`) so silhouettes hold against a dark wall.
-
-**Quality** (Settings → Graphics) switches live, no reload — pixel ratio, bloom
-resolution, shadow map size, GTAO and atmosphere visibility all rebind on the
-spot.
+**Quality** (Settings → Graphics) switches live, no reload.
 
 ## Tuning (data-driven, PRD §41)
 
@@ -436,7 +603,10 @@ All balance lives in `src/config/`:
 
 - `playerConfig.js` — HP/mana (incl. the overdraft floor), speeds, jump/air
   jumps/dash, camera, `WARD`
-  (Mana Shield radius, dps, beat, per-second price), and `SENSE`
+  (Mana Shield radius, dps, beat, per-second price), `SLOW` (the arena's and
+  the mage's clock divisors — the 3/2 the mage is bought is whatever falls out
+  of the pair — the per-second price, and the wave the unlock opens on),
+  and `SENSE`
   (the needle's chase and slew, the mark's hysteresis, the distance ramp,
   per-second price)
 - `spellConfig.js` — spell stats + upgrade-modifier math, plus `AUTO` (the Auto
@@ -495,7 +665,10 @@ Tunables (cooldown scaling, the sequence itself, the typing timeout) live in
 `.blade()` plant an Onikiri • `.takeBlade()` / `.dropBlade()` bind it, end it •
 `.auto(on?)` read or flip the Auto Weapon reel • `.autoDraw()` roll one draw •
 `.sense(on?)` open or close the sense • `.senseArrow()` read the bearing
-(on / billT / heading / dist / vis / target)
+(on / billT / heading / dist / vis / target) • `.slow(on?)` turn the hourglass •
+`.learnSlow()` • `.learnDemon()` put Demon Form in the book •
+`.demon(on?)` read, enter or break a descent (on / left / frac / spent / form) •
+`.throwSouls()` one volley • `.souls()` list the souls hunting (pos / target / life)
 
 ## Structure
 
@@ -503,20 +676,21 @@ Tunables (cooldown scaling, the sequence itself, the typing timeout) live in
 src/
   config/   all balance data
   core/     input, math
-  world/    layout, collision (AABB + step-up), nav graph (A*), scene builder
-  player/   controller, wizard model, katana model, third-person camera,
-            mana ward, sense bearing
+  world/    layout, collision (AABB + step-up), nav graph (A*), baked light,
+            stone, gothic masonry, scene builder
+  player/   controller, wizard model, cape, demon model (Demon Form), katana model,
+            third-person camera, mana ward, sense bearing, slow time, demon form
   spells/   caster, projectile (Fireball & meteors), held auto-aimed beam
-            (Lightning), thrown piercing braid (Wyrmlance), self-nova (Frost Nova),
-            scheduled rain (Meteor Storm),
+            (Lightning), thrown piercing shear (Wyrmlance), self-nova (Frost Nova),
+            scheduled rain (Meteor Storm), hunting souls (Demon Form),
             arc sweep (Staff Strike / Onikiri)
   enemies/  base, grunt (melee/nav), flyer (aerial/ranged), bolts, models
   pickups/  mana essence & health orbs, life relics (partial/full heals),
             the Onikiri blade in the stone
   flow/     portals, spawn/wave/upgrade managers
-  fx/       procedural PBR surfaces, post stack, atmosphere, particles, VFX
+  fx/       stone and cloth surfaces, sculpting, post stack, particles, VFX
   audio/    procedural WebAudio SFX + music library (bundled + uploaded)
-  ui/       HUD, menus/upgrade/death screens
+  ui/       HUD, menus/upgrade/death screens, engraved icons, logo, title shot
 electron/ desktop shell (window, arena:// protocol, menu) — no game logic
 tools/    offline generators: soundtrack (generateMusic), app icon (generateIcon)
 ```

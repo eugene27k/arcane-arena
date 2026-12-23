@@ -1,110 +1,200 @@
 import * as THREE from 'three';
-import { makeSoftDotTexture } from './textures.js';
+import { KIND, ON_FLOOR, createVfxMaterial } from './vfxShader.js';
 
-// Pooled additive point-sprite particles (trails, sparks, embers, pickups).
+// Everything in the arena that glows, burns, smokes or lies scorched on the
+// floor for a moment: one buffer of quads, one material, one draw call. A quad
+// is either *thrown* or *placed*.
+//
+//   spawn()   thrown: it has a velocity and a lifetime and is flown from here
+//   mark()    placed: somebody owns it, moves it and lets it go (or gives it a
+//             lifetime and a function to be shaped by) - a bolt in flight, the
+//             circle a rock is about to land on, the light over a relic
+//
+// Smoke hides what is behind it and fire does not, so the quads have to go out
+// far to near. There are a few hundred at most and nobody can tell which of two
+// puffs a hand's breadth apart is in front, so they are dropped into bins by
+// distance instead of being sorted.
 const MAX = 3000;
+const STRIDE = 16;          // four vec4s, see vfxShader.js
+const BINS = 64;
+const EXPOSURE = 0.022;     // seconds: how long a streak a flying spark leaves
+const SPARK = 0.22;         // metres of half-size per unit of a spark's `size`
+
+const _c = new THREE.Color();
+
+// One placed quad. Whoever asked for it writes to it freely.
+export class Mark {
+  constructor(kind, o) {
+    this.kind = kind;
+    this.x = 0; this.y = 0; this.z = 0;
+    this.size = o.size ?? 1;
+    this.ax = o.turn ?? 0; this.ay = 0; this.az = 0;   // on the floor ax is a turn
+    this.r = 1; this.g = 1; this.b = 1;
+    this.alpha = o.alpha ?? 1;
+    this.age = 0;
+    this.seed = o.seed ?? Math.random();
+    this.a = o.a ?? 0; this.bb = o.b ?? 0;             // what they mean is the kind's business
+    this.life = this.maxLife = o.life ?? Infinity;
+    this.update = o.update ?? null;
+    this.live = true;
+    if (o.pos) this.at(o.pos);
+    if (o.along) this.along(o.along);
+    this.tint(o.color ?? 0xffffff, o.hot ?? 1);
+  }
+
+  at(p) { this.x = p.x; this.y = p.y; this.z = p.z; return this; }
+  along(v) { this.ax = v.x; this.ay = v.y; this.az = v.z; return this; }
+  // `hot` takes the colour past what a screen can show, which is what blooms
+  tint(hex, hot = 1) {
+    _c.set(hex);
+    this.r = _c.r * hot; this.g = _c.g * hot; this.b = _c.b * hot;
+    return this;
+  }
+  free() { this.live = false; }
+}
 
 export class ParticleSystem {
-  constructor(scene) {
-    this.particles = [];
-    this.geometry = new THREE.BufferGeometry();
-    this.positions = new Float32Array(MAX * 3);
-    this.colors = new Float32Array(MAX * 4);
-    this.sizes = new Float32Array(MAX);
-    this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3).setUsage(THREE.DynamicDrawUsage));
-    this.geometry.setAttribute('aColor', new THREE.BufferAttribute(this.colors, 4).setUsage(THREE.DynamicDrawUsage));
-    this.geometry.setAttribute('aSize', new THREE.BufferAttribute(this.sizes, 1).setUsage(THREE.DynamicDrawUsage));
+  constructor(scene, camera = null) {
+    this.camera = camera;
+    this.thrown = [];
+    this.marks = [];
+    this._spare = [];
+    this._items = [];
+    this._bin = new Uint8Array(MAX);
+    this._at = new Uint32Array(BINS + 1);
 
-    this.material = new THREE.ShaderMaterial({
-      uniforms: { uTex: { value: makeSoftDotTexture() } },
-      vertexShader: `
-        attribute vec4 aColor;
-        attribute float aSize;
-        varying vec4 vColor;
-        void main() {
-          vColor = aColor;
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * (240.0 / -mv.z);
-          gl_Position = projectionMatrix * mv;
-        }
-      `,
-      fragmentShader: `
-        uniform sampler2D uTex;
-        varying vec4 vColor;
-        void main() {
-          vec4 tex = texture2D(uTex, gl_PointCoord);
-          gl_FragColor = vec4(vColor.rgb, vColor.a) * tex;
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
+    const quad = new THREE.InstancedBufferGeometry();
+    quad.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
+    quad.setIndex([0, 1, 2, 0, 2, 3]);
+    this.data = new Float32Array(MAX * STRIDE);
+    this.buffer = new THREE.InstancedInterleavedBuffer(this.data, STRIDE).setUsage(THREE.DynamicDrawUsage);
+    ['iPlace', 'iAlong', 'iColor', 'iArgs'].forEach((name, i) => {
+      quad.setAttribute(name, new THREE.InterleavedBufferAttribute(this.buffer, 4, i * 4));
     });
-
-    this.points = new THREE.Points(this.geometry, this.material);
-    this.points.frustumCulled = false;
-    scene.add(this.points);
-    this._color = new THREE.Color();
+    quad.instanceCount = 0;
+    this.mesh = new THREE.Mesh(quad, createVfxMaterial());
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 4;     // over the torches' glow and the glass
+    scene.add(this.mesh);
   }
 
   // opts: pos, vel, life, size, sizeEnd, color, colorEnd, gravity, drag, alpha
-  spawn(opts) {
-    if (this.particles.length >= MAX) return;
-    this.particles.push({
-      x: opts.pos.x, y: opts.pos.y, z: opts.pos.z,
-      vx: opts.vel?.x ?? 0, vy: opts.vel?.y ?? 0, vz: opts.vel?.z ?? 0,
-      life: opts.life ?? 1, maxLife: opts.life ?? 1,
-      size: opts.size ?? 0.3, sizeEnd: opts.sizeEnd ?? (opts.size ?? 0.3) * 0.3,
-      c0: new THREE.Color(opts.color ?? 0xffffff),
-      c1: opts.colorEnd !== undefined ? new THREE.Color(opts.colorEnd) : null,
-      gravity: opts.gravity ?? 0,
-      drag: opts.drag ?? 0,
-      alpha: opts.alpha ?? 1,
-    });
+  //       kind (spark unless told otherwise), hot, spin, warm, stretch
+  // A spark's size is in its own small unit; everything else is in metres.
+  spawn(o) {
+    if (this.thrown.length + this.marks.length >= MAX) return;
+    const p = this._spare.pop() ?? {};
+    const kind = p.kind = o.kind ?? KIND.spark, unit = kind === KIND.spark ? SPARK : 1;
+    p.x = o.pos.x; p.y = o.pos.y; p.z = o.pos.z;
+    p.vx = o.vel?.x ?? 0; p.vy = o.vel?.y ?? 0; p.vz = o.vel?.z ?? 0;
+    p.life = p.maxLife = o.life ?? 1;
+    p.s0 = (o.size ?? 0.3) * unit; p.s1 = (o.sizeEnd ?? (o.size ?? 0.3) * 0.3) * unit;
+    const hot = o.hot ?? 1;
+    _c.set(o.color ?? 0xffffff); p.r0 = _c.r * hot; p.g0 = _c.g * hot; p.b0 = _c.b * hot;
+    if (o.colorEnd !== undefined) _c.set(o.colorEnd);
+    p.r1 = _c.r * hot; p.g1 = _c.g * hot; p.b1 = _c.b * hot;
+    p.gravity = o.gravity ?? 0; p.drag = o.drag ?? 0;
+    p.strength = o.alpha ?? 1;
+    p.stretch = kind === KIND.spark ? o.stretch ?? EXPOSURE : 0;
+    p.seed = Math.random();
+    p.a = kind === KIND.spark ? 0 : Math.random() * 6.283;   // turn, for a puff
+    p.spin = o.spin ?? (kind === KIND.spark ? 0 : (Math.random() - 0.5) * 1.2);
+    p.bb = o.warm ?? 0;
+    this.thrown.push(p);
   }
 
   burst(pos, count, optsFn) {
     for (let i = 0; i < count; i++) this.spawn(optsFn(i));
   }
 
+  mark(kind, opts = {}) {
+    const m = new Mark(kind, opts);
+    this.marks.push(m);
+    return m;
+  }
+
   update(dt) {
-    const ps = this.particles;
-    let write = 0;
-    for (let i = 0; i < ps.length; i++) {
-      const p = ps[i];
+    const items = this._items;
+    items.length = 0;
+
+    let w = 0;
+    for (const m of this.marks) {
+      m.life -= dt;
+      if (!m.live || m.life <= 0) { m.live = false; continue; }
+      if (m.maxLife !== Infinity) {
+        m.age = 1 - m.life / m.maxLife;
+        m.update?.(m, m.age);
+      }
+      this.marks[w++] = m;
+      if (m.alpha > 0.002 && m.size > 0) items.push(m);
+    }
+    this.marks.length = w;
+
+    const ps = this.thrown;
+    w = 0;
+    for (const p of ps) {
       p.life -= dt;
-      if (p.life <= 0) continue;
+      if (p.life <= 0) { this._spare.push(p); continue; }
       p.vy -= p.gravity * dt;
       if (p.drag > 0) {
         const f = Math.max(0, 1 - p.drag * dt);
         p.vx *= f; p.vy *= f; p.vz *= f;
       }
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-      ps[write++] = p;
-    }
-    ps.length = write;
+      ps[w++] = p;
 
-    for (let i = 0; i < write; i++) {
-      const p = ps[i];
-      const t = 1 - p.life / p.maxLife;
-      this.positions[i * 3] = p.x;
-      this.positions[i * 3 + 1] = p.y;
-      this.positions[i * 3 + 2] = p.z;
-      const c = p.c1 ? this._color.copy(p.c0).lerp(p.c1, t) : p.c0;
-      const fade = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
-      this.colors[i * 4] = c.r;
-      this.colors[i * 4 + 1] = c.g;
-      this.colors[i * 4 + 2] = c.b;
-      this.colors[i * 4 + 3] = fade * p.alpha;
-      this.sizes[i] = p.size + (p.sizeEnd - p.size) * t;
+      const t = p.age = 1 - p.life / p.maxLife;
+      p.r = p.r0 + (p.r1 - p.r0) * t; p.g = p.g0 + (p.g1 - p.g0) * t; p.b = p.b0 + (p.b1 - p.b0) * t;
+      if (p.kind === KIND.spark) {
+        p.size = p.s0 + (p.s1 - p.s0) * t;
+        p.alpha = p.strength * (t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85);
+        p.ax = p.vx * p.stretch; p.ay = p.vy * p.stretch; p.az = p.vz * p.stretch;
+      } else {
+        // gas does its growing at once and then only drifts
+        p.size = p.s0 + (p.s1 - p.s0) * (1 - (1 - t) * (1 - t));
+        p.alpha = p.strength;
+        p.a += p.spin * dt;
+        p.ax = p.ay = p.az = 0;
+      }
+      items.push(p);
     }
-    this.geometry.setDrawRange(0, write);
-    this.geometry.attributes.position.needsUpdate = true;
-    this.geometry.attributes.aColor.needsUpdate = true;
-    this.geometry.attributes.aSize.needsUpdate = true;
+    ps.length = w;
+    this._write();
   }
 
-  clear() { this.particles.length = 0; }
+  _write() {
+    const items = this._items, n = Math.min(items.length, MAX), bin = this._bin, at = this._at, eye = this.camera?.position;
+    at.fill(0);
+    for (let i = 0; i < n; i++) {
+      const o = items[i];
+      let k = 0;                                     // what lies on the floor goes first
+      if (o.kind < ON_FLOOR && eye) {
+        const d = Math.hypot(o.x - eye.x, o.y - eye.y, o.z - eye.z);
+        k = BINS - 1 - Math.min(BINS - 2, Math.floor(Math.sqrt(d) * 7.5));
+      }
+      bin[i] = k;
+      at[k + 1]++;
+    }
+    for (let k = 1; k <= BINS; k++) at[k] += at[k - 1];
+    const d = this.data;
+    for (let i = 0; i < n; i++) {
+      const o = items[i];
+      let j = at[bin[i]]++ * STRIDE;
+      d[j++] = o.x; d[j++] = o.y; d[j++] = o.z; d[j++] = o.size;
+      d[j++] = o.ax; d[j++] = o.ay; d[j++] = o.az; d[j++] = o.kind;
+      d[j++] = o.r; d[j++] = o.g; d[j++] = o.b; d[j++] = o.alpha;
+      d[j++] = o.age; d[j++] = o.seed; d[j++] = o.a; d[j] = o.bb;
+    }
+    this.mesh.geometry.instanceCount = n;
+    this.buffer.clearUpdateRanges();
+    if (n) { this.buffer.addUpdateRange(0, n * STRIDE); this.buffer.needsUpdate = true; }
+  }
+
+  clear() {
+    this.thrown.length = 0;
+    for (const m of this.marks) m.live = false;
+    this.marks.length = 0;
+  }
 }
 
 // Fixed-size rig of point lights for every dynamic light in the game — muzzle
@@ -133,6 +223,10 @@ export class ParticleSystem {
 // their emissive ring and its bloom. Four slots leaves the resting scene close
 // to where it was before the rig existed and is *cheaper* than the old code in
 // the middle of a fight, where six flashes could be lit at once.
+// A flash is asked for in the units the hall's own lamps are measured in, and
+// they have the whole hall to fill. This is what one is worth beside them.
+const FLASH = 0.6;
+
 export class LightPool {
   constructor(scene, count = 4) {
     this.slots = [];
@@ -235,7 +329,7 @@ export class LightPool {
     l.position.copy(pos);
     if (color !== undefined) l.color.setHex(color);
     if (distance !== undefined) l.distance = distance;
-    l.intensity = intensity;
+    l.intensity = intensity * FLASH;
   }
 
   release(h) {
@@ -251,7 +345,7 @@ export class LightPool {
       if (s.held || s.time <= 0) continue;
       s.time -= dt;
       const t = Math.max(0, s.time / s.duration);
-      s.light.intensity = s.peak * t * t;
+      s.light.intensity = s.peak * FLASH * t * t;
       if (s.time <= 0) this._free(s);
     }
   }

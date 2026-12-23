@@ -1,12 +1,19 @@
 import { SPELLS } from '../config/spellConfig.js';
 import { CONTROLS, SENSE, WARD } from '../config/playerConfig.js';
+import { engrave, glyph, installGlyphs } from './glyphs.js';
 
 // DOM HUD (PRD §30): HP / Mana bars, spell slots, wave + enemy counters,
 // crosshair feedback, banners, damage vignettes.
 export class Hud {
   constructor() {
+    installGlyphs();
     this.root = document.getElementById('hud');
     this.hpFill = document.getElementById('hp-fill');
+    // What a blow has just taken stays on the bar, pale, for as long as it
+    // takes to read - the same tell the demons wear over their own heads.
+    this.hpBite = document.createElement('div');
+    this.hpBite.id = 'hp-bite';
+    this.hpFill.before(this.hpBite);
     this.hpText = document.getElementById('hp-text');
     this.manaFill = document.getElementById('mana-fill');
     this.manaText = document.getElementById('mana-text');
@@ -46,8 +53,25 @@ export class Hud {
     this._senseShown = false;
     this._senseDeg = NaN;
     this._senseOp = NaN;
+    // Slow Time readout, keyed off its bind like the three above it. The row
+    // stays hidden until the run has learned it — see the note in index.html.
+    this.slowRow = document.getElementById('slow-row');
+    this.slowCost = this.slowRow.querySelector('.slow-cost');
+    this.slowRow.querySelector('.slow-key').textContent =
+      CONTROLS.slowKeys[0].replace(/^Key/, '');
+    this.vSlow = document.getElementById('vignette-slow');
+    this._slowOp = NaN;
+    // Demon Form: a countdown track under the crosshair and a red wash at the
+    // edges. There is no mode row for it — the rows in that column are the
+    // things billing mana by the second, and the descent is paid for once.
+    this.demonMeter = document.getElementById('demon-meter');
+    this.demonLabel = document.getElementById('demon-label');
+    this.demonFill = document.getElementById('demon-fill');
+    this.vDemon = document.getElementById('vignette-demon');
+    this._demonOp = NaN;
+    this.slotRow = document.getElementById('spell-slots');
     this.slots = {};
-    for (const n of [1, 2, 3, 4, 5, 6, 7]) {
+    for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) {
       const el = document.getElementById(`slot-${n}`);
       this.slots[n] = {
         el,
@@ -55,7 +79,10 @@ export class Hud {
         name: el.querySelector('.slot-name'),
         cost: el.querySelector('.slot-cost'),
         cd: el.querySelector('.slot-cd'),
+        sign: null,     // the icon it is showing
+        due: 0,         // what was left of its recovery last frame
       };
+      this._sign(this.slots[n], '🔒');
     }
     this._damageT = 0;
     this._healT = 0;
@@ -72,6 +99,13 @@ export class Hud {
     }
   }
 
+  // An engraving is a small tree of its own, so it is only cut when it changes.
+  _sign(slot, icon) {
+    if (slot.sign === icon) return;
+    slot.sign = icon;
+    slot.icon.innerHTML = glyph(icon);
+  }
+
   show() { this.root.classList.remove('hidden'); }
   hide() { this.root.classList.add('hidden'); }
 
@@ -82,7 +116,7 @@ export class Hud {
     const god = game.godMode;
     this.godBadge.classList.toggle('hidden', !god);
     const hpFrac = Math.max(0, p.hp / p.maxHP);
-    this.hpFill.style.width = `${hpFrac * 100}%`;
+    this.hpFill.style.width = this.hpBite.style.width = `${hpFrac * 100}%`;
     this.hpText.textContent = god ? '∞' : `${Math.ceil(p.hp)} / ${p.maxHP}`;
     // Arcane debt (Meteor Storm overdraft): the same bar refills backwards in
     // ember red, measured against the floor the well can be overdrawn to.
@@ -118,6 +152,26 @@ export class Hud {
     this.senseRow.classList.toggle('off', !sensing);
     this.senseCost.textContent = god ? '∞ free' : `${SENSE.manaPerSecond} / s`;
 
+    // Slow Time: the row appears the moment the hourglass is learned and lights
+    // while it is turned. The price is read off the run rather than the config,
+    // because Patient Hourglass moves it and a row that lied about what it is
+    // costing you would be worse than no row.
+    const slow = game.slow;
+    this.slowRow.classList.toggle('hidden', !slow.unlocked);
+    if (slow.unlocked) {
+      this.slowRow.classList.toggle('on', slow.active);
+      this.slowRow.classList.toggle('off', !slow.active);
+      this.slowCost.textContent = god ? '\u221e free' : `${Math.round(slow.manaPerSecond)} / s`;
+    }
+    // The frame tell. Written only when it actually changes: it is a full-screen
+    // layer, and a repainted opacity every frame is a composite the game does
+    // not need to pay for while the hourglass is upright and the value is 0.
+    const slowOp = Math.round(slow.vis * 100) / 100;
+    if (slowOp !== this._slowOp) {
+      this._slowOp = slowOp;
+      this.vSlow.style.opacity = slowOp;
+    }
+
     const dashFrac = p.dashCooldownTime > 0 ? 1 - p.dashCooldown / p.dashCooldownTime : 1;
     this.dashFill.style.width = `${dashFrac * 100}%`;
     this.dashFill.style.background = dashFrac >= 1 ? '#d8c890' : '#7a6f58';
@@ -144,7 +198,7 @@ export class Hud {
       slot.el.classList.toggle('reel', held && game.caster.auto);
       // the pool ran dry: show that the cast button is swinging this instead
       slot.el.classList.toggle('standin', spell.type === 'melee' && unlocked && fallback);
-      slot.icon.textContent = unlocked ? spell.icon : '🔒';
+      this._sign(slot, unlocked ? spell.icon : '🔒');
       slot.name.textContent = unlocked ? spell.name : 'Locked';
       const st = unlocked ? game.caster.stats(spell.id) : null;
       const cost = st ? st.manaCost : 0;
@@ -156,6 +210,21 @@ export class Hud {
         : cost === 0 ? '∞ free'
         : st.type === 'beam' ? `${Math.round(st.manaPerSecond)} mana/s`
         : `${cost} mana`;
+      // Demon Form spends the same corner on what a run has left of it: the
+      // duration while it is still in the pocket, the seconds while it is
+      // running, and a plain SPENT once the run's one descent is gone. The
+      // scar is what a player checks the slot for after the fact, so it has to
+      // outlive the form rather than reverting to a price they can't pay.
+      const descent = unlocked && spell.type === 'demonform';
+      if (descent) {
+        const running = game.demon.active;
+        const gone = game.caster.spellState[spell.id].spent && !running;
+        slot.el.classList.toggle('spent', gone);
+        slot.el.classList.toggle('descending', running);
+        slot.cost.textContent = gone ? 'SPENT'
+          : running ? `${Math.max(0, game.demon.t).toFixed(1)}s`
+          : `${cost} mana`;
+      }
       // Onikiri spends its binding where a spell shows its price: the slot is
       // a clock, and it goes red for the last few seconds so the countdown is
       // felt without reading it.
@@ -173,7 +242,32 @@ export class Hud {
       slot.el.classList.toggle('charging',
         unlocked && game.caster.charging && game.caster.selected === spell.id);
       const cd = unlocked ? game.caster.cooldownFrac(spell.id) : 0;
-      slot.cd.style.height = `${cd * 100}%`;
+      // The shade drains out of the arch from the top. When the last of a long
+      // one is gone the slot rings once: ready is news, recovering is not.
+      slot.cd.style.clipPath = cd > 0 ? `inset(${(100 - cd * 100).toFixed(1)}% 0 0 0)` : 'inset(100% 0 0 0)';
+      if (cd <= 0 && slot.due > 0 && slot.long) {
+        slot.el.classList.remove('ready');
+        void slot.el.offsetWidth;
+        slot.el.classList.add('ready');
+      }
+      if (cd > slot.due) slot.long = (game.caster.cooldowns[spell.id] ?? 0) > 1.2;
+      slot.due = cd;
+    }
+
+    // Demon Form. The meter counts the form down, the whole slot row dims to
+    // say the book is sealed, and the frame runs red at the edges.
+    const demon = game.demon;
+    this.demonMeter.classList.toggle('hidden', !demon.active);
+    if (demon.active) {
+      this.demonFill.style.width = `${demon.frac * 100}%`;
+      this.demonMeter.classList.toggle('imminent', demon.t <= 3);
+      this.demonLabel.textContent = `DEMON FORM  ${Math.max(0, demon.t).toFixed(1)}s`;
+    }
+    this.slotRow.classList.toggle('sealed', demon.active);
+    const demonOp = Math.round(demon.vis * 100) / 100;
+    if (demonOp !== this._demonOp) {
+      this._demonOp = demonOp;
+      this.vDemon.style.opacity = demonOp;
     }
 
     // Mega Blast charge meter
@@ -287,7 +381,7 @@ export class Hud {
 
   toast(text) {
     const el = this.toastEl;
-    el.textContent = text;
+    el.innerHTML = engrave(text);
     el.classList.remove('show');
     void el.offsetWidth;
     el.classList.add('show');

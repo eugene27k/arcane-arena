@@ -59,7 +59,7 @@ export class EnemyBase {
     if (!silent) this.game.audio.play('enemyHit');
     if (this.hp > 0) {
       // HP bar appears once the enemy has actually been hurt
-      if (!this.hpBar) this.hpBar = new EnemyHealthBar(this.game.scene);
+      if (!this.hpBar) this.hpBar = new EnemyHealthBar(this.game.particles);
       this.hpBar.set(this.hp / this.maxHP);
     }
     if (this.hp <= 0) this.die();
@@ -79,22 +79,14 @@ export class EnemyBase {
     }
   }
 
+  // What the hide shows of what is being done to it: a white flash on a hit,
+  // rime while it is chilled, and every crack in it blazing while it burns.
   applyHitFlash(dt) {
-    if (this.hitFlashT > 0) {
-      this.hitFlashT -= dt;
-      const on = this.hitFlashT > 0;
-      for (const m of this.model.mats) {
-        if (!m.emissive) continue; // sprite/basic materials don't flash
-        if (on) {
-          m.emissive.setHex(0xffffff);
-          m.emissiveIntensity = 0.55;
-        } else {
-          // restore the material's own glow, not black
-          m.emissive.setHex(m.userData.baseEmissive ?? 0x000000);
-          m.emissiveIntensity = m.userData.baseEmissiveIntensity ?? 0;
-        }
-      }
-    }
+    const { fx } = this.model, settle = 1 - Math.exp(-7 * dt);
+    this.hitFlashT = Math.max(0, this.hitFlashT - dt);
+    fx.flash.value = this.hitFlashT / 0.12;
+    fx.frost.value += ((this.slowT > 0 ? 1 : 0) - fx.frost.value) * settle;
+    this.model.burn += ((this.burnT > 0 ? 2.2 : 0) - this.model.burn) * settle;
   }
 
   update(dt) {
@@ -109,7 +101,7 @@ export class EnemyBase {
     this.applyHitFlash(dt);
     this.updateBurn(dt);
     this.updateSlow(dt);
-    this.hpBar?.follow(this.pos, this.cfg.height + 0.45);
+    this.hpBar?.follow(this.pos, this.cfg.height + 0.45, dt);
     // fell into the abyss: dies silently but still counts for the wave
     if (this.pos.y < -11) {
       this.game.onEnemyKilled(this, true);

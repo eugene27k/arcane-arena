@@ -1,3 +1,6 @@
+import { SLOW } from './playerConfig.js';
+import { SPELLS } from './spellConfig.js';
+
 // Upgrade pool (PRD §13-§14). Each entry: availability condition, weight, apply().
 // `ctx` = { spellState, player, stacks: Map<id, count>, wave }
 export const UPGRADES = [
@@ -348,6 +351,74 @@ export const UPGRADES = [
     weight: 4, maxStacks: 1,
     available: (ctx) => ctx.spellState.wyrmlance.unlocked && ctx.wave >= 8,
     apply: (ctx) => { ctx.spellState.wyrmlance.extraProjectiles += 1; },
+  },
+
+  // --- Demon Form (require unlock) ---
+  // The book's one-time card, and the latest thing the pool ever offers. Gated
+  // at wave 8 for two reasons: a run needs a pool deep enough that ninety mana
+  // is a decision rather than an impossibility, and the descent only means
+  // something once there is a wave big enough to need saving from.
+  {
+    id: 'unlock_demonform',
+    category: 'New Spell',
+    icon: '\u{1F479}',
+    name: 'Unlock Demon Form',
+    desc: `Learn Demon Form: empty the well and become the thing you have been killing. A black demon stands where you did for ${SPELLS.demonform.duration} seconds \u2014 every spell in your book is sealed while it holds, and your only weapon is the souls it tears off its own hands, which hunt demons down through stone. ONE descent per run. Press ${SPELLS.demonform.slot} to select.`,
+    weight: 9,
+    newSpell: true,
+    available: (ctx) => ctx.wave >= 8 && !ctx.spellState.demonform.unlocked,
+    apply: (ctx) => { ctx.spellState.demonform.unlocked = true; },
+  },
+  // Both cards below stop being offered the moment the descent is spent. A card
+  // that improves a spell the run can never cast again is not a weak pick, it
+  // is a dead one — and the pool has no business putting a dead option in front
+  // of a player who is about to choose between three.
+  {
+    id: 'demon_duration',
+    category: 'Demon Form',
+    icon: '\u{1F311}',
+    name: 'Deeper Descent',
+    desc: '+25% Demon Form duration. The souls come no faster and bite no harder \u2014 you simply get longer as the thing that throws them.',
+    weight: 5, maxStacks: 2,
+    available: (ctx) => ctx.spellState.demonform.unlocked && !ctx.spellState.demonform.spent,
+    apply: (ctx) => { ctx.spellState.demonform.durationMult *= 1.25; },
+  },
+  {
+    id: 'demon_souls',
+    category: 'Demon Form',
+    icon: '\u{1F47B}',
+    name: 'Third Soul',
+    desc: 'A third soul leaves the claws with every throw. Each one bites for the same \u2014 half again the descent, for nothing.',
+    weight: 4, maxStacks: 1,
+    available: (ctx) => ctx.spellState.demonform.unlocked && !ctx.spellState.demonform.spent,
+    apply: (ctx) => { ctx.spellState.demonform.extraProjectiles += 1; },
+  },
+
+  // --- Slow Time (require unlock) ---
+  // The one unlockable that is not a spell in a slot: it has no cast, no aim
+  // and no cooldown, and it lives on its own bind beside the ward and the sense
+  // (see TimeDilation). Gated on the same wave Frost Nova opens on, so the two
+  // ways of buying yourself room out of a bad crowd arrive together.
+  {
+    id: 'unlock_slowtime',
+    category: 'New Spell',
+    icon: '\u23F3',
+    name: 'Unlock Slow Time',
+    desc: `Learn Slow Time: turn the hourglass and the whole arena drops to a third speed while you do not — demons, their bolts, and the portals they come out of. It is a stance, not a cast: press Z to turn it and Z to let it go, and it drains ${SLOW.manaPerSecond} mana every second it is turned.`,
+    weight: 8,
+    newSpell: true,
+    available: (ctx) => ctx.wave >= SLOW.minWave && !ctx.player.slowTimeUnlocked,
+    apply: (ctx) => { ctx.player.slowTimeUnlocked = true; },
+  },
+  {
+    id: 'slow_cost',
+    category: 'Slow Time',
+    icon: '\u231B',
+    name: 'Patient Hourglass',
+    desc: '-20% Slow Time drain. The arena runs no slower for it \u2014 you just get to keep it turned for longer.',
+    weight: 6, maxStacks: 3,
+    available: (ctx) => ctx.player.slowTimeUnlocked,
+    apply: (ctx) => { ctx.player.slowCostMult *= 0.8; },
   },
 
   // --- Movement ---

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mulberry32, fbm, clamp01 } from './noise.js';
+import { mulberry32 } from './noise.js';
 
 // Sprite, decal and emissive-panel textures drawn with the canvas 2D API.
 // Tiling *surface* textures (stone, marble, cloth, hide) and their normal /
@@ -10,122 +10,15 @@ export function makeRadialGlowTexture(inner = 'rgba(255,255,255,1)', outer = 'rg
   c.width = c.height = size;
   const g = c.getContext('2d');
   const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  grad.addColorStop(0, inner);
-  grad.addColorStop(1, outer);
+  // eased out at the rim: a straight ramp ends in a visible disc once the bloom
+  // pass has been over it
+  const A = inner.match(/[\d.]+/g).map(Number), B = outer.match(/[\d.]+/g).map(Number);
+  for (let i = 0; i <= 12; i++) {
+    const t = i / 12, w = (1 - t * t) ** 2, c3 = [0, 1, 2].map((q) => Math.round(A[q] + (B[q] - A[q]) * t));
+    grad.addColorStop(t, `rgba(${c3},${(B[3] + (A[3] - B[3]) * w).toFixed(4)})`);
+  }
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-export function makeSoftDotTexture(size = 64) {
-  return makeRadialGlowTexture('rgba(255,255,255,1)', 'rgba(255,255,255,0)', size);
-}
-
-// A hotter falloff than a plain radial gradient: white-hot core, long tail.
-// Used for flames and impact flashes, where a linear ramp reads as a fuzzy
-// ball rather than as something burning.
-export function makeFlameTexture(size = 128, hot = '255,236,190', mid = '255,150,40', cool = '190,40,10') {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  grad.addColorStop(0.0, `rgba(${hot},1)`);
-  grad.addColorStop(0.22, `rgba(${hot},0.92)`);
-  grad.addColorStop(0.45, `rgba(${mid},0.55)`);
-  grad.addColorStop(0.72, `rgba(${cool},0.18)`);
-  grad.addColorStop(1.0, `rgba(${cool},0)`);
-  g.fillStyle = grad;
-  g.fillRect(0, 0, size, size);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-// ---------------------------------------------------------- gothic windows ---
-
-// A lancet window: pointed arch, stone tracery, leaded quarries and a
-// quatrefoil in the head. Emissive, so the post stack blooms it into the room.
-export function makeWindowTexture(w = 256, h = 1024) {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const g = c.getContext('2d');
-  const rng = mulberry32(2024);
-
-  g.fillStyle = '#05010a';
-  g.fillRect(0, 0, w, h);
-
-  // the lit aperture: a lancet, i.e. a rectangle capped by a pointed arch
-  const inset = w * 0.13;
-  const archTop = h * 0.06;
-  const springLine = h * 0.30;
-  const lancet = () => {
-    g.beginPath();
-    g.moveTo(inset, h - inset);
-    g.lineTo(inset, springLine);
-    g.quadraticCurveTo(inset, archTop, w / 2, archTop);
-    g.quadraticCurveTo(w - inset, archTop, w - inset, springLine);
-    g.lineTo(w - inset, h - inset);
-    g.closePath();
-  };
-
-  // glass: cold at the head where the moon strikes, hellish at the sill
-  const grad = g.createLinearGradient(0, archTop, 0, h);
-  grad.addColorStop(0.00, '#cfd8ff');
-  grad.addColorStop(0.14, '#7f86e0');
-  grad.addColorStop(0.34, '#4a2f78');
-  grad.addColorStop(0.56, '#8e1f3c');
-  grad.addColorStop(0.74, '#d8542a');
-  grad.addColorStop(0.90, '#7a1414');
-  grad.addColorStop(1.00, '#1b0206');
-  g.save();
-  lancet();
-  g.clip();
-  g.fillStyle = grad;
-  g.fillRect(0, 0, w, h);
-
-  // leaded quarries — a diamond lattice of came lines over the glass
-  g.strokeStyle = 'rgba(6,4,10,0.72)';
-  g.lineWidth = Math.max(1, w / 90);
-  const step = w / 4;
-  for (let d = -h; d < w + h; d += step) {
-    g.beginPath(); g.moveTo(d, 0); g.lineTo(d + h, h); g.stroke();
-    g.beginPath(); g.moveTo(d + h, 0); g.lineTo(d, h); g.stroke();
-  }
-
-  // a few blown-out panes: brighter, mismatched glass catching the light
-  for (let i = 0; i < 26; i++) {
-    const x = rng() * w, y = archTop + rng() * (h - archTop);
-    g.fillStyle = `rgba(255,${180 + rng() * 60 | 0},${90 + rng() * 90 | 0},${0.10 + rng() * 0.22})`;
-    g.fillRect(x - step / 2, y - step / 2, step, step);
-  }
-  g.restore();
-
-  // stone tracery: mullions, transoms and the quatrefoil in the arch head
-  g.strokeStyle = '#0a0710';
-  g.fillStyle = '#0a0710';
-  const bar = w * 0.055;
-  g.fillRect(w / 2 - bar / 2, springLine * 0.82, bar, h - springLine * 0.82 - inset);
-  for (let y = springLine + (h - springLine) * 0.24; y < h - inset; y += (h - springLine) * 0.26) {
-    g.fillRect(inset, y, w - inset * 2, bar * 0.8);
-  }
-  g.lineWidth = bar * 0.8;
-  const qcx = w / 2, qcy = archTop + (springLine - archTop) * 0.62, qr = w * 0.17;
-  g.beginPath(); g.arc(qcx, qcy, qr, 0, Math.PI * 2); g.stroke();
-  for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI / 2 + Math.PI / 4;
-    g.beginPath();
-    g.arc(qcx + Math.cos(a) * qr * 0.62, qcy + Math.sin(a) * qr * 0.62, qr * 0.42, 0, Math.PI * 2);
-    g.stroke();
-  }
-
-  // the surrounding stone jamb
-  g.lineWidth = w * 0.1;
-  g.strokeStyle = '#0c0912';
-  lancet();
-  g.stroke();
-
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -222,33 +115,5 @@ export function makeArcaneCircleTexture(size = 1024) {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
-  return tex;
-}
-
-// ------------------------------------------------------------------ decals ---
-
-// Soot bloom for the wall above a torch and scorch marks under braziers.
-export function makeScorchTexture(size = 256) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d');
-  const rng = mulberry32(555);
-  const n = fbm(size, 5, 5, rng);
-  const img = g.createImageData(size, size);
-  const d = img.data;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const i = y * size + x;
-      const dx = x / size - 0.5, dy = y / size - 0.5;
-      const r = Math.hypot(dx, dy) * 2;
-      const a = clamp01((1 - r) * 1.5 - 0.15) * clamp01(n[i] * 1.6);
-      const j = i * 4;
-      d[j] = 12; d[j + 1] = 9; d[j + 2] = 8;
-      d[j + 3] = clamp01(a) * 255;
-    }
-  }
-  g.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }

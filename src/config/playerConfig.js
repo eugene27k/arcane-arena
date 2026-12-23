@@ -78,6 +78,11 @@ export const CONTROLS = {
   // without the hand leaving the keys or the pinky leaving Shift — which is
   // exactly when you want to know what is behind you.
   senseKeys: ['KeyC'],
+  // Slow Time. Tapped, like the two toggles above it, and billed the same way.
+  // Z because the bottom row under the WASD hand is where this game keeps its
+  // stances and X, C and V already own the other three: Z, X, C, V left to
+  // right is the whole non-cast half of the mage, one finger-drop from D.
+  slowKeys: ['KeyZ'],
 };
 
 // Mana Shield — a ward of raw mana held around the mage, toggled with R. It
@@ -166,6 +171,61 @@ export const SENSE = {
   // paid for hanging for a beat, going cold, instead of blinking out.
   fadeInRate: 14,
   fadeOutRate: 7,
+};
+
+// Slow Time — the mage turns the hourglass. Unlike the ward and the sense,
+// which add something to the mage, this takes something away from everything
+// else: the arena's clock is divided by three, the mage's only by two, and the
+// camera's not at all. Three clocks, and every one of them is a division rather
+// than a subtraction on purpose — each consumer multiplies its dt by one of
+// these unconditionally, so nothing anywhere can disagree about what is slowed.
+//
+// The gap between the first two is the whole ability. The mage really is in
+// slow motion — the robes drag, a dash takes twice as long to cross the same
+// ground, a fireball's recovery is twice the wait — but the demons are dragging
+// harder, so relative to them the mage moves and casts at 3/2 speed. It is
+// bullet time rather than a freeze: you are slower than you were, and faster
+// than they are, and the camera you aim with never slowed down at all.
+//
+// Locked at the start of a run and offered by the upgrade pool from `minWave`,
+// which makes it the only one of the three toggles you have to earn.
+export const SLOW = {
+  // The arena: demons, their bolts, the portals they arrive through.
+  arenaFactor: 1 / 3,
+  // The mage: their body, their casting rhythm, their spells in flight. Two
+  // rather than three, and the 3/2 that falls out of the pair is the number the
+  // ability is actually bought for. Do not raise it to 1: an unslowed mage in a
+  // slowed room is a freeze, the slow-motion of the thing disappears, and the
+  // edge over the demons jumps from a decisive 1.5x to a silly 3x.
+  mageFactor: 1 / 2,
+
+  // Four times the ward's rent, and the most expensive thing in the book that
+  // bills by the second — which is the point. The ward answers grunts; this
+  // answers grunts, flyers, bolts already in the air, a spawn you mistimed and
+  // a dash still on cooldown, all at once, and a price that let you hold it
+  // through a wave would end the argument about what to do with mana. At 20 a
+  // full well is five seconds, and a mage who casts while it is turned (a
+  // fireball's 8 every half-second is another 16/s) gets under three.
+  manaPerSecond: 20,
+
+  // The wave the unlock card starts being offered from. Frost Nova opens on
+  // the same wave; by then a run has met the unlock system and has a pool deep
+  // enough that five seconds of held time is a real decision rather than the
+  // whole well.
+  minWave: 4,
+
+  // NOT a third clock the mage is billed on. The rent is charged in REAL
+  // seconds — see TimeDilation.update — because an ability that bends every
+  // clock in the room must not be billed by one of the clocks it bends. Billed
+  // on the mage's own halved clock it would quietly cost half the price stated
+  // above, and the argument for that price would stop being true.
+
+  // The screen tell, 0 -> 1. Asymmetric like the sense's needle and for the
+  // same reason: the arena dropping to a third speed is news and has to land
+  // inside a breath, while time coming back is a fact settling and gets longer
+  // — which also stops a half-second flick from strobing the frame.
+  fadeIn: 9,
+  fadeOut: 3.5,
 };
 
 // GODMODE — the cheat code, typed anywhere (menu, prep, or mid-fight). One-way

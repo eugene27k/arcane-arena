@@ -38,7 +38,7 @@ export class HelixBolt {
 
     this.strandCount = stats.strandCount;
     this.strandDamage = stats.damage;      // per fang
-    this.grazeDamage = stats.grazeDamage;
+    this.sweepDamage = stats.sweepDamage;
     this.coreRadius = stats.coreRadius;
     this.coreGirthFrac = stats.coreGirthFrac;
     this.sleeveRadius = stats.sleeveRadius;
@@ -49,20 +49,26 @@ export class HelixBolt {
     // bitten lives here, so a body sitting inside the rod for three frames is
     // struck once, not three times.
     this.struck = new Set();
-    // The second fang lands a frame later than the first, so a centred hit
-    // *marks* twice. -1 = nothing pending.
-    this._markT = -1;
-    this._markKill = false;
+    // Cuts still owed. A demon caught in the shear takes one blade now and the
+    // rest on a clock — see _scan. Entries are { e, t, dmg }, at most one per
+    // demon per extra blade, allocated on a hit and never on a quiet frame.
+    this.bladeInterval = stats.bladeInterval;
+    this.pending = [];
+    this.spent = false;        // the shear has finished flying; cuts may remain
 
     this.fx = game.fx.helixStart(stats, muzzles);
   }
 
   update(dt) {
     if (!this.alive) return;
+    this._advanceCuts(dt);
+    // The shear can finish its run with blades still due. It stays alive, and
+    // invisible, until every cut it promised has landed — otherwise the last
+    // demon on the line would be cut once and the second blade would vanish
+    // with the bolt.
+    if (this.spent) { if (this.pending.length === 0) this._finish(); return; }
+
     this.t += dt;
-
-    this._flushMark(dt);
-
     if (this.t >= this.lifeTime) { this._expire(false); return; }
 
     const head0 = this.head;
@@ -75,7 +81,7 @@ export class HelixBolt {
     this._scan(tail);
     this.game.fx.helixUpdate(this.fx, this.origin, this.dir, this.head, tail, this.t, dt, this.game.camera);
 
-    if (this.head >= this.maxRange) { this._expire(this.hitStone); return; }
+    if (this.head >= this.maxRange) this._expire(this.hitStone);
   }
 
   // One sweep of the rod. Walks every live demon once, sorts it into the core
@@ -86,7 +92,6 @@ export class HelixBolt {
     const enemies = this.game.enemies;
     const ox = this.origin.x, oy = this.origin.y, oz = this.origin.z;
     const dx = this.dir.x, dy = this.dir.y, dz = this.dir.z;
-    let anyCore = false, anyGraze = false, anyKill = false;
 
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
@@ -117,69 +122,80 @@ export class HelixBolt {
       this.struck.add(e);
 
       if (core) {
-        // The pair, as a mechanical fact rather than a picture: one bite per
-        // strand. Silent — the bolt plays its own doubled voice instead of
-        // stacking N copies of the generic hit sting on a single frame.
-        for (let s = 0; s < this.strandCount; s++) {
-          if (!e.alive) break;              // a later fang is wasted on a corpse
-          e.takeDamage(this.strandDamage, this.origin, 'wyrmlance', true);
+        // Caught in the shear. The FIRST blade bites now; every other one is
+        // queued a beat behind it. The rays fly together, but they arrive one
+        // after another — landing them all on this frame is exactly what made
+        // the weapon read as firing two shots at once.
+        this._cut(e, this.strandDamage, true);
+        for (let b = 1; b < this.strandCount; b++) {
+          this.pending.push({ e, t: this.bladeInterval * b, dmg: this.strandDamage });
         }
-        anyCore = true;
       } else {
-        e.takeDamage(this.grazeDamage, this.origin, 'wyrmlance', true);
-        anyGraze = true;
+        // Out in the shear's swing: one blade reaches it, for a full blade's
+        // worth. The scissor sweeps every radius, so this is a real cut.
+        this._cut(e, this.sweepDamage, false);
       }
-      if (!e.alive) anyKill = true;
-      this.game.fx.helixPierce(this.fx, cx, cy, cz, core);
-    }
-
-    // Silence is the tell: a whiff spends a full cast and reports nothing.
-    if (anyCore) {
-      // A pierce can core demons on consecutive frames. Land any marker still
-      // owed from the last one before arming this one, or every demon in the
-      // line but the last would silently lose the second half of its pair.
-      this._flushMark(Infinity);
-      this.game.hud.hitmarker(anyKill);
-      this._markT = 0.028;                  // the second fang, a frame behind
-      this._markKill = anyKill;
-      this.game.audio.play('wyrmBite');
-    } else if (anyGraze) {
-      this.game.hud.hitmarker(anyKill);
-      this.game.audio.play('wyrmGraze');
     }
   }
 
-  // Land a second-fang marker that is due, or overdue. `dt` of Infinity forces
-  // it — used when something is about to make the pending one unreachable.
-  _flushMark(dt) {
-    if (this._markT < 0) return;
-    this._markT -= dt;
-    if (this._markT <= 0) { this.game.hud.hitmarker(this._markKill); this._markT = -1; }
+  // One blade landing on one demon: the damage, the flare, the marker and the
+  // thud, together, as a single event. Every cut this weapon deals goes through
+  // here, so a queued blade is indistinguishable from an immediate one.
+  _cut(e, dmg, core) {
+    if (!e.alive) return;
+    // silent: the bolt plays its own voice rather than the generic hit sting
+    e.takeDamage(dmg, this.origin, 'wyrmlance', true);
+    this.game.hud.hitmarker(!e.alive);
+    this.game.audio.play(core ? 'wyrmBite' : 'wyrmGraze');
+    this.game.fx.helixPierce(this.fx, e.pos.x, e.pos.y + e.cfg.height * 0.55, e.pos.z, core);
   }
 
-  // The run ends. Nothing is damaged here — zero area of effect includes the
-  // wall it earths on.
+  // Land any blade whose beat has come. Runs even after the shear itself is
+  // spent, and skips a demon that the previous blade already killed.
+  _advanceCuts(dt) {
+    if (this.pending.length === 0) return;
+    let w = 0;
+    for (let i = 0; i < this.pending.length; i++) {
+      const c = this.pending[i];
+      c.t -= dt;
+      if (c.t > 0) { this.pending[w++] = c; continue; }
+      this._cut(c.e, c.dmg, true);
+    }
+    this.pending.length = w;
+  }
+
+  // The run ends: the shear stops flying and its visual is torn down. Nothing
+  // is damaged here — zero area of effect includes the wall it earths on. The
+  // entity itself lingers, invisible, for as long as it still owes cuts.
   _expire(onStone) {
-    if (!this.alive) return;
-    this.alive = false;
-    // update() will never run again, so anything still owed lands now: a
-    // centred kill on the last frame of a run must still read as a pair.
-    this._flushMark(Infinity);
+    if (this.spent) return;
+    this.spent = true;
     if (onStone) {
       const g = this.game;
       g.fx.helixScorch(this.origin, this.dir, this.head, this.fx);
       g.audio.play('wyrmWall');
       g.cameraRig.addTrauma(this.wallTrauma);
     }
-    this.dispose();
+    this._stopFx();
+    if (this.pending.length === 0) this._finish();
   }
 
-  // Idempotent: the run-reset teardown disposes everything still in flight, and
-  // a bolt that expired on the same frame must not free its handle twice.
-  dispose() {
+  _finish() {
     this.alive = false;
+    this.pending.length = 0;
+    this._stopFx();
+  }
+
+  _stopFx() {
     if (!this.fx) return;
     this.game.fx.helixStop(this.fx);
     this.fx = null;
+  }
+
+  // Idempotent, and called by the run-reset teardown on anything still in the
+  // air: a bolt torn down mid-flight forfeits the cuts it had not yet landed.
+  dispose() {
+    this.spent = true;
+    this._finish();
   }
 }

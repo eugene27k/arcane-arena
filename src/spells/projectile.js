@@ -1,5 +1,5 @@
-import * as THREE from 'three';
 import { segmentHitsSphere } from '../core/mathUtils.js';
+import { KIND } from '../fx/vfxShader.js';
 
 // Generic magic projectile (Fireball, meteors, & future projectile spells).
 // Swept collision: world raycast + segment-vs-sphere per enemy each frame.
@@ -24,10 +24,12 @@ export class Projectile {
     this.homing = opts.homing ?? null;   // { target, turnRate }
     this.alive = true;
 
-    const mat = new THREE.MeshBasicMaterial({ color: opts.coreColor });
-    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(opts.radius, 10, 8), mat);
-    this.mesh.position.copy(this.pos);
-    game.scene.add(this.mesh);
+    // The ball and the fire coming off it: one quad among the particles, whose
+    // middle 46% is the ball. A meteor has a rock in there.
+    this.body = game.particles.mark(KIND.orb, {
+      pos: this.pos, color: opts.color, hot: 1.25, size: opts.radius * 2.5,
+      b: this.source === 'meteor' ? 1 : 0,
+    });
 
     // Optional: a light per bolt is what sells a fireball, and what makes a
     // sky full of them a slideshow — a barrage lights only its big rocks.
@@ -82,7 +84,7 @@ export class Projectile {
     }
 
     this.pos.copy(to);
-    this.mesh.position.copy(this.pos);
+    this.body.at(this.pos);
     this._glow();
 
     this._trailAcc += dt;
@@ -143,9 +145,7 @@ export class Projectile {
   }
 
   dispose() {
-    this.game.scene.remove(this.mesh);
+    this.body.free();
     if (this.glow) { this.game.lightPool.release(this.glow); this.glow = null; }
-    this.mesh.geometry.dispose();
-    this.mesh.material.dispose();
   }
 }

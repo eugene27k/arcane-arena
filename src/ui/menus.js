@@ -1,5 +1,7 @@
 import { SETTINGS, saveSettings } from '../core/settings.js';
 import { MusicPanel } from './musicPanel.js';
+import { glyph, inlay, installGlyphs } from './glyphs.js';
+import { flourish } from './logo.js';
 
 // Menu / pause / upgrade / death screen controllers (PRD §14, §18, §36-§37).
 export class Menus {
@@ -14,6 +16,9 @@ export class Menus {
     this.upgradeCards = document.getElementById('upgrade-cards');
     this.deathStats = document.getElementById('death-stats');
     this.bestWaveEl = document.getElementById('best-wave');
+
+    installGlyphs();
+    for (const el of document.querySelectorAll('.pause-title, .death-title, #upgrade-title')) el.insertAdjacentHTML('afterend', flourish());
 
     document.getElementById('btn-start').addEventListener('click', () => this.cb.onStart());
     document.getElementById('btn-quit').addEventListener('click', () => {
@@ -121,11 +126,14 @@ export class Menus {
       const card = document.createElement('div');
       card.className = 'upgrade-card' + (u.newSpell ? ' new-spell' : '');
       card.innerHTML = `
-        <div class="u-icon">${u.icon}</div>
+        <div class="u-icon">${glyph(u.icon, u.id)}</div>
         <div class="u-cat">${u.category}</div>
         <div class="u-name">${u.name}</div>
         <div class="u-desc">${u.desc}</div>
+        <div class="u-key">${i + 1}</div>
       `;
+      card.style.setProperty('--hue', inlay(u.icon, u.id));     // lit in the colour of what it teaches
+      card.style.setProperty('--turn', i);
       card.addEventListener('click', () => onPick(u.id));
       this.upgradeCards.appendChild(card);
     });

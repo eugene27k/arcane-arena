@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { PLAYER } from '../config/playerConfig.js';
 import { clamp } from '../core/mathUtils.js';
 import { createWizardModel, animateWizard } from './wizardModel.js';
+import { createDemonModel, animateDemon } from './demonModel.js';
+import { SPELLS } from '../config/spellConfig.js';
 
 // PlayerController + HealthComponent + ManaComponent (PRD §40 modules folded
 // into one class; spells live in SpellCaster).
@@ -31,6 +33,8 @@ export class PlayerController {
     this.invulnTimer = 0;
     this.essenceOverflow = false; // upgrade: full-mana essence pickups heal
     this.manaDebtRegenMult = 1;   // upgrade: how fast an overdrawn well climbs back
+    this.slowTimeUnlocked = false; // upgrade: the hourglass is in the book at all
+    this.slowCostMult = 1;         // upgrade: what a second of held time costs
     this.godMode = false;         // GODMODE cheat: unwoundable, bottomless pool
 
     this.castT = 0;            // cast animation timer (counts down)
@@ -42,12 +46,26 @@ export class PlayerController {
     this.charge01 = 0;
     this.swingDur = 0.34;
     this.fallPeakSpeed = 0;
+    // The one animation payload that has to survive between frames — see the
+    // death branch in update().
+    this._deathAnim = { dead: true };
 
     this.model = createWizardModel();
+    // Demon Form's body. Built at construction rather than on the descent: the
+    // hide-and-rim shader is a couple of hundred milliseconds to compile, and
+    // paying that on the frame the transformation happens would stall exactly
+    // the frame the spell is judged on. It hangs in the rig from the start with
+    // `visible = false`, which costs nothing to draw. (The shader itself is
+    // warmed with everything else — see _prewarmShaders in main.js.)
+    this.demonModel = createDemonModel();
+    this.demonModel.group.visible = false;
+    // 'mage' | 'demon' — which body is standing here. Pushed by DemonForm; the
+    // whole rest of this class reads `activeModel` and never branches on it.
+    this.form = 'mage';
     this.modelRoot = new THREE.Group();
-    this.modelRoot.add(this.model.group);
+    this.modelRoot.add(this.model.group, this.demonModel.group);
     // faint hero light so the wizard reads even far from torches
-    this.heroLight = new THREE.PointLight(0xc0a8ff, 7, 9, 2);
+    this.heroLight = new THREE.PointLight(0xc0a8ff, 3, 9, 2);
     this.heroLight.position.set(0, 2.6, 0);
     this.modelRoot.add(this.heroLight);
     scene.add(this.modelRoot);
@@ -70,14 +88,22 @@ export class PlayerController {
     this.invulnTimer = 0;
     this.essenceOverflow = false;
     this.manaDebtRegenMult = 1;
+    this.slowTimeUnlocked = false;
+    this.slowCostMult = 1;
     this.alive = true;
     // `godMode` is deliberately not cleared here — the cheat outlives the run
     // it was typed in, and there is no way back out of it.
     this.castT = 0;
     this.swingT = 0;
     this.endChargeAnim();
-    this.model.group.rotation.set(0, 0, 0);
-    this.model.group.position.set(0, 0, 0);
+    this._deathAnim = { dead: true };   // a new run does not inherit a collapse
+    // Both bodies are put back, not just the one that happens to be showing: a
+    // run that ended mid-descent left the demon tipped over in its death pose.
+    this.setForm('mage');
+    for (const m of [this.model, this.demonModel]) {
+      m.group.rotation.set(0, 0, 0);
+      m.group.position.set(0, 0, 0);
+    }
     this._anim = null;
   }
 
@@ -189,10 +215,66 @@ export class PlayerController {
     this.model.setMelee(id);
   }
 
+  // Which body is standing here: 'mage' or 'demon'. Pushed by DemonForm on the
+  // frame it changes, never polled — the two models are both in the rig and
+  // exactly one of them is ever visible, so nothing downstream can end up with
+  // an opinion that disagrees with `form`.
+  //
+  // The collision capsule, the hand positions and the hero light are shared and
+  // deliberately unchanged: the demon is a different *body*, not a different
+  // set of physics, and a form that quietly resized the player's hitbox would
+  // make every doorway and every ledge in the hall behave differently for the
+  // sixteen seconds it holds.
+  setForm(id) {
+    const demon = id === 'demon';
+    this.form = demon ? 'demon' : 'mage';
+    this.model.group.visible = !demon;
+    this.demonModel.group.visible = demon;
+    // The hero light is the one shared thing that does change, and it goes COLD
+    // and dim rather than hot: it hangs above the head and lights whatever is
+    // under it, so a warm one would wash the wraith's black shroud orange and
+    // undo the entire point of the body. Half the intensity too — the descent is
+    // supposed to darken the space the mage occupies, not brighten it.
+    this.heroLight.color.setHex(demon ? SPELLS.demonform.rimColor : 0xc0a8ff);
+    // A quarter of the wizard's. The lamp hangs above the head and lights
+    // whatever is under it, and at the wizard's 7 it simply paints the shroud in
+    // whatever colour it is — which is how a black soul ends up looking like a
+    // blue robe. It is here to keep the silhouette off a black wall, nothing more.
+    this.heroLight.intensity = demon ? 1.7 : 3;
+    // Whichever body just went away is put back upright, so it is not still
+    // holding a cast pose (or a death tilt) when it next becomes visible.
+    const off = demon ? this.model.group : this.demonModel.group;
+    off.rotation.set(0, 0, 0);
+    off.position.set(0, 0, 0);
+  }
+
+  // The model and the animator for whatever is standing here this frame. One
+  // lookup, so every call site below is form-agnostic.
+  get activeModel() { return this.form === 'demon' ? this.demonModel : this.model; }
+  get activeAnimator() { return this.form === 'demon' ? animateDemon : animateWizard; }
+
+  // The title screen: nobody is driving, so the mage simply stands where the run
+  // will find them, breathing, with the cape on their back.
+  rest(dt, yaw) {
+    this._time += dt;
+    const { x, z } = PLAYER.spawnPos;
+    this.pos.set(x, this.world.groundHeight(x, z, PLAYER.spawnPos.y + 0.5), z);
+    this.modelRoot.position.copy(this.pos);
+    this.modelRoot.rotation.y = yaw;
+    this.activeAnimator(this.activeModel, {
+      speed: 0, lateral: 0, forward: 0, grounded: true, dashing: false, castT: 0, aimPitch: 0,
+      swingT: 0, swingDur: this.swingDur, charging: false, charge01: 0, dead: false,
+    }, dt, this._time);
+  }
+
   update(dt, input, cameraYaw, fx) {
     this._time += dt;
     if (!this.alive) {
-      animateWizard(this.model, { dead: true }, dt, this._time);
+      // The payload is kept rather than rebuilt: the collapse accumulates
+      // `deathT` on the object it is handed, so a fresh literal every frame
+      // would reset the fall to its first frame forever and the body would
+      // stand there at a two-degree tilt instead of going down.
+      this.activeAnimator(this.activeModel, this._deathAnim, dt, this._time);
       return;
     }
 
@@ -328,9 +410,13 @@ export class PlayerController {
     this.modelRoot.position.copy(this.pos);
     this.modelRoot.rotation.y = cameraYaw; // model +z aligns with camera forward
     const latVel = this.vel.x * cy - this.vel.z * sy;
-    animateWizard(this.model, {
+    // Same payload whichever body is standing here: the demon animates on the
+    // wizard's contract (see animateDemon), so there is no branch to keep in
+    // step and a new form is a new animator rather than a new call site.
+    this.activeAnimator(this.activeModel, {
       speed: Math.hypot(this.vel.x, this.vel.z),
       lateral: latVel / PLAYER.sprintSpeed,
+      forward: (this.vel.x * sy + this.vel.z * cy) / PLAYER.sprintSpeed,
       grounded: this.grounded,
       dashing: this.dashTimer > 0,
       castT: this.castT,

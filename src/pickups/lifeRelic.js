@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { makeRadialGlowTexture } from '../fx/textures.js';
+import { KIND } from '../fx/vfxShader.js';
+import { createCrystalMaterial, cutStone } from '../fx/crystal.js';
 import { randRange } from '../core/mathUtils.js';
 import { LIFE_RELICS } from '../config/pickupConfig.js';
 
 const _relicLightPos = new THREE.Vector3();
-
-let poolTex = null;
+const COLUMN = new THREE.Vector3(0, 11, 0);
 
 // A heart, not a lamp. Two swells and a rest — so a relic standing across the
 // hall reads as *alive* at a distance, and so a player who has learned the
@@ -39,41 +39,23 @@ export class LifeRelic {
 
     const tier = this.tier;
     const full = tier.full;
-    if (!poolTex) poolTex = makeRadialGlowTexture('rgba(255,200,205,0.95)', 'rgba(190,20,50,0)');
 
     this.group = new THREE.Group();
     this.group.position.copy(pos);
 
     // The relic proper: a cut stone, taller than it is wide, hanging a little
     // above the floor it was set into.
-    const gemGeo = new THREE.OctahedronGeometry(full ? 0.42 : 0.32, 0);
-    gemGeo.scale(1, 1.35, 1);
-    this.gemMat = new THREE.MeshStandardMaterial({
-      color: tier.color, emissive: tier.color, emissiveIntensity: 2.0,
-      roughness: 0.18, metalness: 0.1,
-    });
-    this.gem = new THREE.Mesh(gemGeo, this.gemMat);
+    this.gemMat = createCrystalMaterial({ color: 0xff1c30, core: tier.coreColor, glow: 1, cut: full ? 2.2 : 2.8 });
+    this.gem = new THREE.Mesh(cutStone('relic', full ? 0.4 : 0.3, 8), this.gemMat);
     this.gem.position.y = full ? 1.15 : 0.95;
     this.group.add(this.gem);
 
-    // Inner light, so the gem blooms instead of merely being lit.
-    this.core = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: poolTex, color: tier.coreColor, blending: THREE.AdditiveBlending,
-      depthWrite: false, transparent: true, opacity: 0.8,
-    }));
-    this.core.scale.setScalar(full ? 2.2 : 1.5);
-    this.core.position.y = this.gem.position.y;
-    this.group.add(this.core);
-
-    // The pool it throws on the stone underneath — the part that is visible
-    // from the far side of a pillar.
-    this.pool = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: poolTex, color: tier.color, blending: THREE.AdditiveBlending,
-      depthWrite: false, transparent: true, opacity: 0.55,
-    }));
-    this.pool.scale.setScalar(full ? 3.4 : 2.3);
-    this.pool.position.y = 0.08;
-    this.group.add(this.pool);
+    // The light around it, and the pool it throws on the stone underneath — the
+    // part that is visible from the far side of a pillar.
+    this.core = game.particles.mark(KIND.spark, {
+      pos: { x: pos.x, y: pos.y + this.gem.position.y, z: pos.z }, color: tier.color, hot: 0.8, size: full ? 1.5 : 1.0,
+    });
+    this.pool = game.particles.mark(KIND.pool, { pos, color: tier.color, hot: 1.1, size: full ? 3.6 : 2.5 });
 
     // A rig slot at beacon priority (see LightPool): a font burns for a whole
     // wave, and a light of its own would recompile every lit material twice.
@@ -82,31 +64,26 @@ export class LifeRelic {
     this.lightH = game.lightPool.acquire(2);
 
     // A font announces itself the way the blade does: a column to navigate by
-    // from anywhere in the hall, plus a ring turning around the stone. The
+    // from anywhere in the hall, plus splinters of itself turning around it. The
     // ember gets neither — it is meant to be found, not handed over.
     if (full) {
-      const shaft = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.07, 0.42, 11, 9, 1, true),
-        new THREE.MeshBasicMaterial({
-          color: tier.color, blending: THREE.AdditiveBlending, transparent: true,
-          opacity: 0.09, depthWrite: false, side: THREE.BackSide,
-        })
-      );
-      shaft.position.y = 7.4;
-      this.group.add(shaft);
-      this.shaft = shaft;
+      this.shaft = game.particles.mark(KIND.shaft, {
+        pos: { x: pos.x, y: pos.y + 7.4, z: pos.z }, along: COLUMN, color: tier.color, size: 0.85,
+      });
+      this.circle = game.particles.mark(KIND.sigil, { pos, color: tier.color, size: 1.7, b: 1 });
 
-      const halo = new THREE.Mesh(
-        new THREE.TorusGeometry(0.62, 0.028, 8, 44),
-        new THREE.MeshBasicMaterial({
-          color: tier.haloColor, blending: THREE.AdditiveBlending,
-          transparent: true, opacity: 0.85, depthWrite: false,
-        })
-      );
-      halo.rotation.x = 1.15;
-      halo.position.y = this.gem.position.y;
-      this.group.add(halo);
-      this.halo = halo;
+      this.halo = new THREE.Group();
+      this.halo.rotation.z = 0.2;
+      this.halo.position.y = this.gem.position.y;
+      const chip = cutStone('shard', 0.075, 5);
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2, m = new THREE.Mesh(chip, this.gemMat);
+        m.position.set(Math.cos(a) * 0.74, Math.sin(a * 2) * 0.07, Math.sin(a) * 0.74);
+        m.rotation.set(0.5 * Math.sin(a * 3), a, 0.35);
+        m.scale.setScalar(0.75 + 0.5 * ((i * 3) % 4) / 3);
+        this.halo.add(m);
+      }
+      this.group.add(this.halo);
     }
 
     game.scene.add(this.group);
@@ -131,6 +108,8 @@ export class LifeRelic {
       const t = 1 - Math.max(0, this._takeT) / 0.22;
       this.group.position.lerpVectors(this.pos, player.center, t * t);
       this.group.scale.setScalar(1 - t * 0.85);
+      this.core.at(_relicLightPos.copy(this.group.position).setY(this.group.position.y + this.gem.position.y * (1 - t)));
+      for (const m of [this.pool, this.shaft, this.circle]) if (m) m.alpha *= 0.85;
       if (this._takeT <= 0) { this.spend(); this.dispose(); }
       return;
     }
@@ -145,22 +124,23 @@ export class LifeRelic {
 
     this.gem.rotation.y += dt * (0.5 + 0.9 * this._wake);
     this.gem.position.y = (this.tier.full ? 1.15 : 0.95) + Math.sin(this._phase * 3.1) * 0.06;
-    this.gemMat.emissiveIntensity = (0.5 + beat * 2.2) * lit;
-    this.core.position.y = this.gem.position.y;
-    this.core.material.opacity = (0.2 + beat * 0.6) * lit;
-    this.core.scale.setScalar((this.tier.full ? 2.2 : 1.5) * (0.86 + beat * 0.24));
-    this.pool.material.opacity = (0.14 + beat * 0.4) * lit;
+    this.gemMat.emissiveIntensity = (0.6 + beat * 1.7) * lit;
+    this.core.y = this.pos.y + this.gem.position.y;
+    this.core.alpha = (0.35 + beat * 0.7) * lit;
+    this.core.size = (this.tier.full ? 1.5 : 1.0) * (0.86 + beat * 0.24);
+    this.pool.alpha = (0.35 + beat * 0.75) * lit;
     this.game.lightPool.hold(
       this.lightH, _relicLightPos.set(this.group.position.x, this.group.position.y + this.gem.position.y, this.group.position.z),
       this.lightColor, (this.tier.full ? 6 + beat * 22 : 3 + beat * 12) * lit, this.lightRange,
     );
 
-    if (this.shaft) this.shaft.material.opacity = (0.04 + beat * 0.075) * lit;
     if (this.halo) {
+      this.shaft.alpha = (0.45 + beat * 0.7) * lit;
+      this.circle.alpha = (0.35 + beat * 0.7) * lit;
+      this.circle.a = -this._phase * 0.25;
       this.halo.position.y = this.gem.position.y;
-      this.halo.rotation.z += dt * (0.6 + 1.1 * this._wake);
-      this.halo.rotation.x = 1.15 + Math.sin(this._phase * 1.7) * 0.22;
-      this.halo.material.opacity = (0.25 + beat * 0.6) * lit;
+      this.halo.rotation.y -= dt * (0.5 + 1.0 * this._wake);
+      this.halo.rotation.z = 0.2 + Math.sin(this._phase * 1.7) * 0.10;
     }
 
     // Motes drifting *up* off the stone — the one cue in the arena that reads
@@ -171,7 +151,7 @@ export class LifeRelic {
         pos: new THREE.Vector3(this.pos.x + randRange(-r, r), this.pos.y + 0.1, this.pos.z + randRange(-r, r)),
         life: randRange(0.8, 1.7),
         vel: new THREE.Vector3(randRange(-0.15, 0.15), randRange(0.6, 1.5), randRange(-0.15, 0.15)),
-        size: randRange(0.07, 0.16), sizeEnd: 0.02,
+        size: randRange(0.05, 0.11), sizeEnd: 0.02, hot: 2,
         color: this.tier.coreColor, colorEnd: this.tier.color, drag: 0.8,
       }));
     }
@@ -212,6 +192,7 @@ export class LifeRelic {
     this.alive = false;
     this.game.lightPool.release(this.lightH);
     this.lightH = null;
+    for (const m of [this.core, this.pool, this.shaft, this.circle]) m?.free();
     this.game.scene.remove(this.group);
     this.group.traverse((o) => {
       if (o.isMesh || o.isSprite) {

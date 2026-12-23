@@ -211,10 +211,9 @@ export const SPELLS = {
     slot: 7,
     unlockedAtStart: false,
 
-    damage: 48,               // PER STRAND. A centred pair lands 96 in one press.
+    damage: 52,               // PER STRAND. A centred pair lands 104 in one press.
     strandCount: 2,           // the pair *is* the spell
-    strandDamageMult: 0.78,   // each fang thins as a strand is added to the braid
-    grazeFrac: 0.34,          // a brush, as a share of the full pair's bite
+    strandDamageMult: 0.78,   // each blade thins as one is added to the shear
 
     // 17 effective (CAST_MANA_SCALE halves it): five throws to a full well, and
     // 96/17 = 5.6 damage a point, which sits deliberately between Fireball's 5.0
@@ -244,16 +243,51 @@ export const SPELLS = {
     // The two damage bands. Resolved against the axis, never against the drawn
     // strands — see the geometry note in helixBolt.js for why an emergent
     // strand-hit would be phase-dependent and therefore unlearnable.
-    coreRadius: 0.42,
-    coreGirthFrac: 0.25,      // 0.42 + 0.55*0.25 = 0.5575 m: "if the line runs
-                              // through the body, every fang lands"
-    sleeveRadius: 0.62,       // NEVER scaled. 0.62 + 0.55 = 1.17 m < 1.35 m.
+    //
+    // The scissor is what widens them. A rigid corkscrew only ever occupies one
+    // radius, so everything outside it honestly deserved a token graze. Blades
+    // that swing open and shut sweep every radius from the axis out to their
+    // full span, at every angle, as the shear rotates past — so the whole
+    // envelope is genuinely cut, and the outer band deals a real single-blade
+    // hit rather than a third of one.
+    coreRadius: 0.50,
+    coreGirthFrac: 0.25,      // 0.50 + 0.55*0.25 = 0.6375 m: "if the line runs
+                              // through the body, every blade lands"
+    // The shear's full reach. NEVER scaled by any card. 0.86 + 0.55 = 1.41 m,
+    // which is a deliberate widening past the 1.35 m the grunts keep between
+    // each other: a dead-centre hit can now clip the shoulder of the demon
+    // beside it. That is the "covers more space" half of the brief, and it is
+    // the one place this spell reaches sideways at all. It still cannot touch
+    // anything standing two demons out.
+    sleeveRadius: 0.86,
 
-    // The braid as drawn. Its envelope (coilRadius + strandRadius = 0.52 m) sits
-    // inside the core band, so a strand is never painted outside the volume that
-    // deals full damage — the weapon cannot look wider than it hits.
-    coilRadius: 0.34,
+    // The shear as drawn. `coilRadius` is now the blades' MAXIMUM half-separation
+    // rather than a fixed orbit: the scissor term below swings them from fully
+    // crossed (both on the axis) out to this and back. The drawn envelope
+    // (0.62 + 0.18*1.22 = 0.84 m) stays inside sleeveRadius, so the shear can
+    // never look wider than it cuts.
+    coilRadius: 0.62,
     strandRadius: 0.18,
+    // THE SCISSOR. Radians of open-and-shut per metre of rod: the blades cross
+    // every time this term passes through a multiple of PI, so a 7 m rod shows
+    // 7 * 1.35 / PI = 3 crossings at once. Crossing is where the two rays pass
+    // through each other and the cut happens; between crossings they bow out to
+    // the full coilRadius on opposite sides.
+    scissorRate: 1.35,
+    scissorSpin: 5.5,         // rad/s the shear also opens and shuts in TIME, so
+                              // a bolt hanging in the air still works its blades
+    // Seconds between one blade's cut and the next on the SAME demon. The rays
+    // fly together and cross, but they do not land together: each one bites as
+    // it comes round, so a demon caught in the shear is cut, then cut again,
+    // rather than taking one lump twice the size. Landing them on the same
+    // frame is what makes a two-bladed weapon read as firing two shots at once.
+    //
+    // Authored, not derived. Half a scissor period is PI / (scissorRate x
+    // boltSpeed) = 47 ms, which is close enough to the eye's fusion threshold
+    // that the two cuts smear back into one. 80 ms reads as unmistakably two
+    // and is still far inside the 850 ms cast rhythm, so it never feels like a
+    // second cast.
+    bladeInterval: 0.08,
     // REVOLUTIONS per metre — note the unit; the old channel's constant was
     // radians and the two are a silent 6.28x apart. A turn every 2.86 m puts
     // ~2.4 turns on the rod at once, and subtends about 47 px at the far wall;
@@ -273,6 +307,89 @@ export const SPELLS = {
                               // so the braid's density is the same at 30 and 144 fps
     color: 0x2fe08a,
     coreColor: 0xdcffe9,
+  },
+  // Demon Form — the one thing in this book you may do ONCE. The mage stops
+  // casting at the demons and becomes one: the robe goes out, a black-hided
+  // thing with burning eyes stands where the wizard was, and for as long as it
+  // holds, every other weapon in the book is sealed. There is no fireball, no
+  // beam, no staff — there is one attack, and it is the souls the demon tears
+  // off its own hands and throws, which hunt down whatever is still breathing.
+  //
+  // Three clauses, and each one is doing work:
+  //
+  //   ONE-TIME. Not a cooldown, not a rare drop — a run gets a single descent,
+  //     and once it is spent the slot is a scar for the rest of the run. That
+  //     is what makes the *timing* the whole skill of the spell. `oncePerRun`
+  //     is the flag, `spent` on the run state is the scar, and both the Auto
+  //     Weapon reel and GODMODE are taught to respect it (see reelExcluded).
+  //
+  //   IT EATS THE WELL. 90 after CAST_MANA_SCALE — nine tenths of a starting
+  //     pool, half again what a Meteor Storm costs and the most expensive
+  //     single press in the game. It does not overdraw: unlike the storm this
+  //     cannot be cast on credit, because a descent you could not pay for would
+  //     be the obvious move in every losing run rather than a decision.
+  //
+  //   IT REPLACES THE BOOK. The souls are free — the mage has already paid
+  //     everything they had — and they are the only thing the cast button and
+  //     the melee bind do while the form holds. See DemonForm and Soul.
+  demonform: {
+    id: 'demonform',
+    name: 'Demon Form',
+    icon: '\u{1F479}',        // the ogre mask: a black demon's face, not a devil
+    type: 'demonform',
+    slot: 8,
+    unlockedAtStart: false,
+    oncePerRun: true,         // the whole identity — see reelExcluded / `spent`
+
+    manaCost: 180,            // 90 effective: nine tenths of a starting well
+    cooldown: 0,              // there is no second cast to recover for
+    duration: 16,             // seconds of being the demon
+
+    // ---------- the souls ----------
+    // Per soul, and two leave the claws per press: 44 a volley on a 0.3 s
+    // rhythm is ~146 dps against anything it can reach, which sits just above
+    // Lightning's 120 and below what a landed Wyrmlance pair does. Held for the
+    // full sixteen seconds and never wasting a volley, the descent is worth
+    // about two and a half thousand damage — three Meteor Storms, for the price
+    // of one and a half, once.
+    damage: 22,
+    soulCount: 2,             // "souls", plural: one press throws a pair
+    soulInterval: 0.3,        // the demon's own cast rhythm (its cooldown)
+    soulSpeed: 26,            // slower than a fireball — you watch them hunt
+    soulTurnRate: 6,          // rad/s of chase. High, but still a turn, not a snap
+    soulRadius: 0.28,
+    soulLife: 3.5,            // ~90 m of hunting before a soul comes apart
+    soulSeek: 40,             // how far a fresh soul will look for a mark
+    soulSpread: 0.5,          // radians the pair fans out of the claws by
+    // A soul leaves sideways and *then* turns onto its mark, so the pair reads
+    // as two things hunting rather than one shotgun blast. This is how much of
+    // its own launch direction it keeps before the chase takes over.
+    soulLaunchHold: 0.12,     // seconds
+    // Souls are spirits and stone is not their problem: they pass through the
+    // arena's geometry and are only ever stopped by a body or by their own
+    // lifetime. That is a deliberate power — it is what makes them read as
+    // hunting rather than as fireballs with a steer — and it is bounded by
+    // `soulLife` and by the form's own clock.
+
+    castTrauma: 0.85,
+    color: 0xb9c6ff,          // wan periwinkle: nothing else in the book owns it
+    coreColor: 0xf2f5ff,
+    // What the mage wears while it holds, and the palette is the whole point:
+    // this is a BLACK SOUL, not a devil. The arena is lit orange and every demon
+    // standing in it is red-brown with a hot rim — so the one thing the player
+    // must never mistake their own body for is another imp. The shroud is
+    // near-black and its edge light is COLD, the same wan periwinkle as the
+    // souls it throws, which is what ties the body to its weapon and separates
+    // it from everything else on screen. The only warm thing anywhere on it is
+    // two pinpricks of ember in the hood, and those are the rage.
+    bodyColor: 0x06050c,      // the shroud: black, with the faintest cold cast
+    rimColor: 0xa9b6dc,       // the edge that makes a black silhouette readable.
+                              // Cold moonlight, not blue: saturate this and the
+                              // shroud stops being black and becomes a blue robe.
+    eyeColor: 0xff3a1e,       // two coals in an empty hood — the only heat on it
+    hoverHeight: 0.3,         // metres it drifts clear of the stone. It does not
+                              // walk: there are no legs down there to walk on.
+    hoverBob: 0.07,           // and it never holds still, because it is furious
   },
   // The mage's last resort. No mana, no ammo, no aiming — a wide, cheap sweep
   // of the staff that mirrors the grunt claw (short windup, one arc, a beat of
@@ -387,16 +504,27 @@ export const AUTO = {
 // should still treat it as the heaviest thing they own.
 export function autoHeft(id) {
   const base = SPELLS[id];
-  if (!base || base.type === 'melee') return 0;
+  if (!base || reelExcluded(base)) return 0;
   return isChannelled(base.type) ? base.manaCost * AUTO.channelBurst : base.manaCost;
 }
 
-// Every weapon the reel is allowed to draw, heaviest first. Melee is excluded
-// here rather than at each call site, so "the reel never swings the staff" is
-// one rule in one place.
+// What the reel is forbidden from ever putting in the mage's hand. Two rules,
+// stated once here rather than at each call site:
+//
+//   MELEE — the staff and Onikiri live on their own bind, and the dry-pool
+//     handover already covers the case where nothing else can be paid for.
+//   ONCE PER RUN — a spell a run may cast exactly once is the player's to
+//     spend, at a moment they chose. A reel that rolled the descent on its own
+//     initiative, at whatever the pool happened to be, would take the only
+//     decision the spell is made of away from them.
+export function reelExcluded(spell) {
+  return spell.type === 'melee' || !!spell.oncePerRun;
+}
+
+// Every weapon the reel is allowed to draw, heaviest first.
 export function autoDrawable() {
   return Object.values(SPELLS)
-    .filter((s) => s.type !== 'melee')
+    .filter((s) => !reelExcluded(s))
     .map((s) => s.id)
     .sort((a, b) => autoHeft(b) - autoHeft(a));
 }
@@ -407,6 +535,10 @@ export function createSpellState() {
   for (const id of Object.keys(SPELLS)) {
     state[id] = {
       unlocked: SPELLS[id].unlockedAtStart,
+      // Cast, and therefore gone for the rest of this run. Only ever set on a
+      // `oncePerRun` spell, and cleared here with everything else — the scar
+      // belongs to the run, never to the mage.
+      spent: false,
       level: 0,
       damageMult: 1,
       manaCostMult: 1,
@@ -418,6 +550,7 @@ export function createSpellState() {
       extraMeteors: 0,
       slowFactorMult: 1,
       chargeTimeMult: 1,
+      durationMult: 1,
       // synergy flags (set by upgrades)
       ignite: false,
       detonation: false,
@@ -492,11 +625,11 @@ export function effectiveStats(spellId, spellState) {
     // not a free 50%.
     stats.damage *= Math.pow(base.strandDamageMult, mod.extraProjectiles);
     stats.coreDamage = stats.damage * stats.strandCount;
-    // A third of the pair's bite — but never more than one fang is worth. Without
-    // the cap, Third Serpent's thinner-but-more-numerous fangs push the graze
-    // (3 x 37.44 x 0.34 = 38.2) past a single strand (37.44), so brushing a
-    // demon would beat clipping it with one strand of the braid.
-    stats.grazeDamage = Math.min(stats.coreDamage * base.grazeFrac, stats.damage * 0.9);
+    // One blade's worth. The shear sweeps every radius out to its full span as
+    // it opens and shuts, so a demon anywhere inside the envelope is genuinely
+    // cut once — not brushed. It can never beat being caught between both
+    // blades, because that is exactly `strandCount` of this number.
+    stats.sweepDamage = stats.damage;
     // The one scalar the FX reads, so "powered up" is a single dial: the braid
     // widens, thickens and brightens off the same card that raises the damage.
     stats.power01 = Math.min(1, Math.max(0, (mod.damageMult - 1) / 1.5));
@@ -518,6 +651,17 @@ export function effectiveStats(spellId, spellState) {
     // A charge that could be shortened without limit would stop being the
     // spell's identity, so discounts converge on a floor instead of vanishing.
     stats.chargeTime = Math.max(MIN_CHARGE_TIME, base.chargeTime * mod.chargeTimeMult);
+  }
+  if (base.type === 'demonform') {
+    // `damage` is already the soul's bite, scaled by damageMult above — one
+    // card raises every soul the descent will ever throw.
+    stats.duration = base.duration * mod.durationMult;
+    stats.soulCount = base.soulCount + mod.extraProjectiles;
+    // The volley rhythm is this spell's cooldown in every sense but the name:
+    // `cooldown` is 0 because there is no second cast, so recovery cards have
+    // to land here or they would land on nothing at all.
+    stats.soulInterval = base.soulInterval * mod.cooldownMult;
+    stats.soulSpeed = base.soulSpeed * mod.speedMult;
   }
   if (base.type === 'nova') {
     stats.novaRadius = base.novaRadius * mod.radiusMult;

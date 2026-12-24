@@ -9,6 +9,12 @@ this slice implements the full MVP feature set on the web stack so it runs and
 iterates instantly — module boundaries mirror the PRD's proposed architecture
 (SpellCaster, WaveManager, SpawnManager, UpgradeManager, …) so a UE5 port maps 1:1.
 
+## Play
+
+**[eugene27k.github.io/arcane-arena](https://eugene27k.github.io/arcane-arena/)**
+runs in the browser with nothing to install. It wants a desktop with a keyboard
+and a mouse. Every push to `main` republishes it (`.github/workflows/pages.yml`).
+
 ## Download & Install
 
 No Node, no terminal, no build step — grab a file from the
